@@ -21,4 +21,10 @@ jobs:
           SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
         run: |
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ]; then echo "Pas de secrets : rien à faire"; exit 0; fi
-          curl -fsS -o /dev/null -w "Réponse : %{http_code}\n" "$SUPABASE_URL/rest/v1/profiles?select=id&limit=1" -H "apikey: $SUPABASE_KEY"
+          # Une écriture (docs/supabase-keepalive.sql) ; tant que ce SQL n'est pas installé, la lecture d'avant
+          code=$(curl -sS -o /dev/null -w "%{http_code}" -X POST "$SUPABASE_URL/rest/v1/rpc/keepalive" \
+            -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY" -H "Content-Type: application/json" -d '{}')
+          echo "Écriture : $code"
+          if [ "$code" != "200" ]; then
+            curl -fsS -o /dev/null -w "Lecture : %{http_code}\n" "$SUPABASE_URL/rest/v1/profiles?select=id&limit=1" -H "apikey: $SUPABASE_KEY"
+          fi
