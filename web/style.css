@@ -1,9 +1,9 @@
 /* Pirouette sur l'iPhone et l'iPad : les couleurs et la police de l'app du Mac, en plus tactile */
 :root {
-  --bg: #F6F4F0; --surface: #FFFFFF; --sunken: #EFECE6; --text: #1D1D1F; --muted: #86868B; --border: #E6E2DB;
+  --bg: #FAF9F7; --surface: #FFFFFF; --sunken: #F1EFEB; --text: #1B1A18; --muted: #6B6A67; --border: #E8E6E1;
   --accent: #B4532A; --accent-soft: #F2E4DB; --on-accent: #FFFFFF;
   --right: #7FA37A; --right-soft: #E8F0E6; --wrong: #C47C6B; --wrong-soft: #F6E7E2;
-  --shadow: 0 .5px 0 rgba(0, 0, 0, .04), 0 1px 2px rgba(0, 0, 0, .04), 0 10px 26px -18px rgba(60, 35, 20, .35);
+  --shadow: 0 0 0 1px var(--border);  /* un filet fin autour des cartes (comme sur l'ordinateur) */
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
   color-scheme: light dark;
@@ -334,7 +334,7 @@ body.with-tabbar .toast { bottom: calc(env(safe-area-inset-bottom) + 82px); }
 .flash.rare .front { background: linear-gradient(155deg, #FBF6EC 0%, #EFE3CC 50%, #E2D1B0 100%); }
 .flash.holo .front { background: linear-gradient(155deg, #FDFDFF 0%, #EEF0F6 40%, #E7E9F2 100%); }
 .fhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; font-weight: 700;
-  letter-spacing: .05em; text-transform: uppercase; color: #86868B; }
+  letter-spacing: .05em; text-transform: uppercase; color: #6E6E73; }
 .fhead span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .frarity { flex: none; padding: 2px 9px; border-radius: 999px; background: rgba(0, 0, 0, .05); color: #3A3A3C; text-transform: none; letter-spacing: .02em; }
 .flash.rare .frarity { background: #f6e3a8; color: #6b4d0e; }
@@ -342,7 +342,7 @@ body.with-tabbar .toast { bottom: calc(env(safe-area-inset-bottom) + 82px); }
 .ffoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; font-weight: 700; color: #A1A1A6; }
 .ffoot span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%; }
 .ffoot svg { width: 16px; height: 16px; opacity: .5; flex: none; }
-.fq { margin: 8px 0 0; text-align: center; font-size: 13px; color: #86868B; max-height: 3.9em; overflow: hidden; }
+.fq { margin: 8px 0 0; text-align: center; font-size: 13px; color: #6E6E73; max-height: 3.9em; overflow: hidden; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .face, :root:not([data-theme="light"]) .flash .front { color: #F5F5F7;
     background: linear-gradient(160deg, #2C2C2E, #1C1C1E 60%, #141415); box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .12), 0 24px 46px -24px #000; }
@@ -478,3 +478,33 @@ body.in-session { touch-action: pan-y; }  /* glisser de côté, c'est pour la ca
 .rev-ev i { border-radius: 4px; background: var(--c); }
 .rev-ev b { display: block; color: color-mix(in srgb, var(--c) 75%, var(--text)); }
 .rev-ev small { color: var(--muted); font-size: 12.5px; }
+
+/* Refonte (comme sur l'ordinateur) : titres plus grands et plus serrés, boutons aux coins doux, filets à la place des ombres */
+h1 { font-size: 32px; letter-spacing: -.035em; }
+.primary { border-radius: 14px; }
+
+/* Mode révision */
+.rev-file { margin: 0; font-size: 15px; color: color-mix(in srgb, var(--c) 70%, var(--text)); font-weight: 600; }
+.rev-actions { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; }
+.rev-actions .primary { min-width: 220px; }
+.rate-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.rev-line { grid-template-columns: 46px 10px 1fr auto; }
+.rev-btns { display: flex; gap: 6px; }
+.mini { border: 0; border-radius: 99px; padding: 7px 12px; min-height: 34px; font: 600 13px/1 inherit; background: var(--sunken); color: var(--text); }
+.hint-card.as-button { width: 100%; border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.switch-row { display: flex; align-items: center; gap: 12px; }
+.switch { appearance: none; -webkit-appearance: none; flex: none; width: 50px; height: 30px; border-radius: 99px; background: var(--sunken);
+  position: relative; transition: background .2s; margin: 0; box-shadow: inset 0 0 0 1px var(--border, rgba(0,0,0,.08)); }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s; }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { transform: translateX(20px); }
+.plan-day { background: var(--surface); border-radius: 20px; padding: 12px 16px; margin: 0 0 12px; }
+.plan-day h3 { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--text); }
+.plan-item { display: grid; grid-template-columns: 50px 1fr auto; gap: 10px; align-items: center; padding: 9px 0 9px 10px; border-left: 4px solid var(--c, var(--border, #ccc));
+  margin: 4px 0; border-radius: 4px; }
+.plan-item span { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.plan-item small { color: var(--muted); font-size: 12.5px; }
+.plan-item.is-class { --c: var(--muted); opacity: .8; }
+.plan-item.is-done b { text-decoration: line-through; opacity: .7; }
+.tabbar { grid-template-columns: repeat(var(--tabs, 3), minmax(0, 1fr)) !important; grid-auto-flow: column; }

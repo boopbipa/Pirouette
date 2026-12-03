@@ -45,8 +45,10 @@ const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 
 const daysBetween = (a, b) => Math.round((b - a) / 86400000);
 const today = () => parseDay(dayOf(new Date()));
 
-// ---------- Répétition espacée : la même que sur le Mac (app/srs.py) ----------
-const SRS = { START: 2.5, MIN: 1.3, MAX: 3.2, MAX_INTERVAL: 365, LEGACY: 3 };
+// ---------- Répétition espacée : FSRS, la même que sur le Mac (app/srs.py ; tests/test_srs.py vérifie l'accord) ----------
+const SRS = { START: 2.5, MAX_INTERVAL: 365, LEGACY: 3, RETENTION: 0.9, DECAY: -0.5, FACTOR: 19 / 81,
+  W: [0.4872, 1.4003, 3.7145, 13.8206, 5.1618, 1.2298, 0.8975, 0.031, 1.6474, 0.1367, 1.0461, 2.1072, 0.0793, 0.3246, 1.587, 0.2272, 2.8755] };
+const RATINGS = ["again", "hard", "good", "easy"];
 const isNew = (card) => !card.reviews;
 function dueDate(card, now) {
   const due = parseDay(card.due);
@@ -55,20 +57,38 @@ function dueDate(card, now) {
   return now;
 }
 const isDue = (card, now) => dueDate(card, now) <= now;
-function intervals(card) {
+const clampD = (d) => Math.min(10, Math.max(1, d));
+// [stabilité, difficulté], ou null si la carte n'a jamais été vue (une carte d'avant FSRS est convertie)
+function memory(card) {
+  if (!card.reviews) return null;
+  if (card.stability != null) return [Number(card.stability), Number(card.difficulty || SRS.W[4])];
   let interval = card.interval;
   if (interval == null) interval = card.status === "known" ? SRS.LEGACY : 0;
-  const ease = card.ease ?? SRS.START;
-  let good, hard, easy;
-  if (interval <= 0) [good, hard, easy] = [1, 1, 4];
-  else if (interval < 3) [good, hard, easy] = [3, 2, 5];
-  else {
-    good = Math.round(interval * ease);
-    hard = Math.max(interval + 1, Math.round(interval * 1.2));
-    easy = Math.round(interval * ease * 1.3);
-  }
-  const cap = (n) => Math.max(1, Math.min(SRS.MAX_INTERVAL, n));
-  return { again: 0, hard: cap(hard), good: cap(Math.max(good, hard + 1)), easy: cap(Math.max(easy, good + 2)) };
+  return [Math.max(0.5, Number(interval)), clampD(5 + (SRS.START - Number(card.ease ?? SRS.START)) * 4)];
+}
+function retrievability(card, now) {
+  const state = memory(card);
+  if (!state) return 0;
+  const last = parseDay(card.last_reviewed) || now;
+  return Math.pow(1 + SRS.FACTOR * Math.max(0, daysBetween(last, now)) / state[0], SRS.DECAY);
+}
+function afterReview(card, rating, now) {
+  const W = SRS.W, g = RATINGS.indexOf(rating) + 1, state = memory(card);
+  if (!state) return [W[g - 1], clampD(W[4] - (g - 3) * W[5])];
+  const [s, d] = state, r = retrievability(card, now);
+  const newD = clampD(W[7] * W[4] + (1 - W[7]) * (d - W[6] * (g - 3)));
+  const newS = g === 1
+    ? Math.min(s, W[11] * Math.pow(d, -W[12]) * (Math.pow(s + 1, W[13]) - 1) * Math.exp(W[14] * (1 - r)))
+    : s * (1 + Math.exp(W[8]) * (11 - d) * Math.pow(s, -W[9]) * (Math.exp(W[10] * (1 - r)) - 1) * (g === 2 ? W[15] : 1) * (g === 4 ? W[16] : 1));
+  return [Math.max(0.1, newS), newD];
+}
+// (arrondi « au pair » comme Python, pour que le téléphone et le Mac donnent le même jour)
+function roundEven(x) { const r = Math.round(x); return Math.abs(x % 1) === 0.5 && r % 2 ? r - 1 : r; }
+const daysFor = (stability) => Math.max(1, Math.min(SRS.MAX_INTERVAL, roundEven(stability / SRS.FACTOR * (Math.pow(SRS.RETENTION, 1 / SRS.DECAY) - 1))));
+function intervals(card, now = parseDay(dayOf(new Date()))) {
+  const [hard, g, easy] = ["hard", "good", "easy"].map((r) => daysFor(afterReview(card, r, now)[0]));
+  const good = Math.max(g, hard);
+  return { again: 0, hard, good, easy: Math.max(easy, good) };
 }
 function examCap(days, now, exam) {
   if (!exam || days <= 0) return days;
@@ -80,15 +100,12 @@ function examCap(days, now, exam) {
 function schedule(card, rating, at, exam) {
   const when = new Date(at);
   const now = parseDay(dayOf(when));
-  const days = examCap(intervals(card)[rating], now, exam ? parseDay(exam) : null);
-  let ease = card.ease ?? SRS.START;
-  if (rating === "again") { ease -= 0.2; card.lapses = (card.lapses || 0) + (isNew(card) ? 0 : 1); }
-  else if (rating === "hard") ease -= 0.15;
-  else if (rating === "easy") ease += 0.15;
+  const [stability, difficulty] = afterReview(card, rating, now);
+  const days = examCap(intervals(card, now)[rating], now, exam ? parseDay(exam) : null);
+  if (rating === "again") card.lapses = (card.lapses || 0) + (isNew(card) ? 0 : 1);
   Object.assign(card, {
-    status: rating === "again" ? "review" : "known", interval: days,
-    ease: Math.round(Math.min(SRS.MAX, Math.max(SRS.MIN, ease)) * 100) / 100,
-    due: dayOf(addDays(now, days)), reviews: (card.reviews || 0) + 1, last_reviewed: at, last_rating: rating,
+    status: rating === "again" ? "review" : "known", stability: Math.round(stability * 1e4) / 1e4, difficulty: Math.round(difficulty * 1e4) / 1e4,
+    interval: days, due: dayOf(addDays(now, days)), reviews: (card.reviews || 0) + 1, last_reviewed: at, last_rating: rating,
   });
 }
 
@@ -357,13 +374,15 @@ function route() {
   if (page === "m" && id) renderSubject(decodeURIComponent(id), sub || "");
   else if (page === "matieres") renderSubjects();
   else if (page === "reglages") renderSettings();
+  else if (page === "planning" && revMode()) renderPlanning();
   else renderHome();
-  tabBar(page === "m" || page === "matieres" ? "matieres" : page === "reglages" ? "reglages" : "");
+  tabBar(page === "m" || page === "matieres" ? "matieres" : page === "reglages" ? "reglages" : page === "planning" && revMode() ? "planning" : "");
 }
 
 // La barre du bas, comme les apps de l'iPhone : Aujourd'hui · Matières · Réglages (cachée pendant une séance)
 const TAB_ICONS = {
   "": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>',
+  planning: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   matieres: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>',
   reglages: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>',
 };
@@ -376,7 +395,9 @@ function tabBar(on) {
   const show = Boolean(S.owner && CONFIG.url && !session && S.docs?.meta);
   bar.hidden = !show;
   document.body.classList.toggle("with-tabbar", show);
-  bar.innerHTML = [["", "Aujourd'hui"], ["matieres", "Matières"], ["reglages", "Réglages"]].map(([t, label]) =>
+  const tabs = [["", "Aujourd'hui"], ...(revMode() ? [["planning", "Planning"]] : []), ["matieres", "Matières"], ["reglages", "Réglages"]];
+  bar.style.setProperty("--tabs", String(tabs.length));
+  bar.innerHTML = tabs.map(([t, label]) =>
     `<a href="#/${t}" class="${t === on ? "on" : ""}" ${t === on ? 'aria-current="page"' : ""}>${TAB_ICONS[t]}<span>${label}</span></a>`).join("");
 }
 window.addEventListener("hashchange", () => { if (session) endSession(false); route(); });
@@ -601,6 +622,10 @@ document.addEventListener("click", (e) => {
   pill.classList.toggle("open");
 }, true);
 
+// ---------- Mode révision (Réglages) : l'accueil suit la file des révisions de l'ordinateur (quel cours réviser,
+// avec ses quiz), un onglet Planning montre la semaine. Désactivé : l'accueil d'avant (la séance de cartes du jour).
+const revMode = () => { try { return localStorage.getItem("pirouette.revMode") !== "off"; } catch { return true; } };
+
 // ---------- Les révisions de cours (comme l'accueil de l'ordinateur) ----------
 // L'ordinateur envoie la file du jour (à leur heure, avec les cartes et les questions de chaque révision) et les trois
 // suivantes. Une révision faite ici devient un évènement « revision », repris par l'ordinateur à la synchro.
@@ -619,7 +644,22 @@ function revisionItems(r) {
   const deck = v.deck[r.course_id]?.cards || [];
   const cards = (r.cards || []).map((id) => deck.find((c) => c.id === id)).filter(Boolean).map((card) => ({ course, card }));
   const questions = (r.questions || []).map(([quizId, index]) => v.quiz[quizId] && asQuestions(v.quiz[quizId]).find((q) => q.index === index)).filter(Boolean);
-  return interleave(shuffle(cards), shuffle(questions));
+  return revMode() ? shuffle(questions) : interleave(shuffle(cards), shuffle(questions));  // mode révision : le quiz du cours
+}
+const revLabel = (r) => (r.title && r.title.trim().toLowerCase() !== String(r.course || "").trim().toLowerCase() ? `${r.course} · ${r.title}` : r.course);
+const hasQuiz = (r) => Boolean(r.questions?.length);
+// Valider une révision sans quiz (relue, exercices faits) : l'ordinateur la compte à la synchro et prévoit la suivante
+async function validateRevision(r, score = null) {
+  await addEvent("revision", { course_id: r.course_id, file_id: r.file_id, extra: Boolean(r.extra), score });
+  toast("Révision validée");
+  route();
+}
+function askRevRating(r) {
+  const box = $("#rev-actions");
+  box.innerHTML = `<p class="muted">Tes exercices, c'était…</p><div class="rate-row">
+    <button class="ghost" type="button" data-rate="0.4">Difficile</button><button class="ghost" type="button" data-rate="0.75">Moyen</button>
+    <button class="primary" type="button" data-rate="1">Facile</button></div><p class="muted small">Difficile : on y revient demain.</p>`;
+  box.querySelectorAll("[data-rate]").forEach((b) => b.addEventListener("click", () => validateRevision(r, Number(b.dataset.rate))));
 }
 function revisionBlock(rev) {
   const [hero, ...rest] = rev.pending;
@@ -633,12 +673,24 @@ function revisionBlock(rev) {
       <span class="ring" style="--m:${Math.round((100 * rev.done.length) / all)}%"><i>${rev.done.length}/${all}</i></span>
       <p class="rev-when${/retard/i.test(when) ? " late" : ""}">${esc(when)}</p>
       <h2>${esc(hero.course)}</h2>
+      ${hero.title && hero.title !== hero.course ? `<p class="rev-file">${esc(hero.title)}</p>` : ""}
       <p class="muted">${hero.minutes ? `${hero.minutes} min` : ""}</p>
-      ${(hero.cards?.length || hero.questions?.length) ? `<button class="primary" type="button" id="rev-go">Commencer</button>`
-        : `<p class="muted">Pas encore de quiz pour ce cours : relis-le sur ton ordinateur.</p>`}
+      <div class="rev-actions" id="rev-actions">${hero.mode === "exercices"
+        ? `<button class="primary" type="button" id="rev-rate">J'ai fait mes exercices</button>${hasQuiz(hero) ? `<button class="link" type="button" id="rev-go">Faire le quiz quand même</button>` : ""}`
+        : hasQuiz(hero) && hero.mode !== "relecture"
+          ? `<button class="primary" type="button" id="rev-go">Faire le quiz</button><button class="link" type="button" id="rev-done">C'est relu, valider sans quiz</button>`
+          : `<button class="primary" type="button" id="rev-done">C'est relu, valider</button>${hasQuiz(hero) ? `<button class="link" type="button" id="rev-go">Faire le quiz quand même</button>` : ""}`}</div>
     </section>
-    ${rest.length ? `<section class="rev-list"><h3>Ensuite</h3>${rest.map((r) => `<div class="rev-line" style="--c:${color(r)}"><span>${hm(r.start)}</span><i></i><b>${esc(r.course)}</b></div>`).join("")}</section>` : ""}
-    ${rev.done.length ? `<p class="rev-done">✓ Fait aujourd'hui : ${rev.done.map((r) => esc(r.course)).join(", ")}</p>` : ""}`;
+    ${rest.length ? `<section class="rev-list"><h3>Ensuite aujourd'hui</h3>${rest.map((r, i) => `<div class="rev-line" style="--c:${color(r)}"><span>${hm(r.start)}</span><i></i>
+        <b>${esc(revLabel(r))}</b><span class="rev-btns">${hasQuiz(r) && r.mode !== "exercices" ? `<button class="mini" type="button" data-rev-quiz="${i + 1}">Quiz</button>` : ""}
+        <button class="mini" type="button" data-rev-ok="${i + 1}" aria-label="Valider cette révision">✓</button></span></div>`).join("")}</section>` : ""}
+    ${rev.done.length ? `<p class="rev-done">✓ Fait aujourd'hui : ${rev.done.map((r) => esc(revLabel(r))).join(", ")}</p>` : ""}`;
+}
+// Mode révision : les cartes du jour restent à un clic, sous la file
+function cardsLink() {
+  const { cards } = dailySeries();
+  return cards.length ? `<button class="hint-card as-button" type="button" id="cards-go" style="--c:var(--accent)"><i></i>
+    <span><b>Cartes à revoir</b><small>${plural(cards.length, "carte arrivée", "cartes arrivées")} à leur date</small></span></button>` : "";
 }
 function nextBlock(next) {
   if (!next.length) return "";
@@ -650,7 +702,7 @@ function nextBlock(next) {
     return n < 7 ? d.toLocaleDateString("fr-FR", { weekday: "long" }).replace(/^./, (c) => c.toUpperCase())
       : d.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" }).replace(/\./g, "");
   };
-  return `<section class="rev-next"><h3>Prochaines révisions</h3>${next.map((r) => `<div class="rev-ev" style="--c:${colorOf(courses().find((c) => c.id === r.course_id) || { color: r.color })}"><i></i><span><b>${esc(r.course)}</b><small>${when(r.start)} · ${hm(r.start)} – ${hm(r.end)}</small></span></div>`).join("")}</section>`;
+  return `<section class="rev-next"><h3>Prochaines révisions</h3>${next.map((r) => `<div class="rev-ev" style="--c:${colorOf(courses().find((c) => c.id === r.course_id) || { color: r.color })}"><i></i><span><b>${esc(revLabel(r))}</b><small>${when(r.start)} · ${hm(r.start)} – ${hm(r.end)}</small></span></div>`).join("")}</section>`;
 }
 
 function renderHome() {
@@ -662,19 +714,25 @@ function renderHome() {
     $("#retry").addEventListener("click", () => syncNow());
     return;
   }
-  const rev = revisionsToday();
+  const rev = revMode() ? revisionsToday() : null;
   if (rev && rev.pending.length) {
     const exam = courses().filter((c) => c.exam && !c.archived).map((c) => daysBetween(today(), parseDay(c.exam))).filter((d) => d >= 0).sort((a, b) => a - b)[0];
     const date = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
     app.innerHTML = `<header class="home-head"><h1>${hello(v.meta.name)}</h1>
         <p class="date"><span>${date.charAt(0).toUpperCase() + date.slice(1)}</span>${exam !== undefined ? `<span class="chip">Partiels dans ${plural(exam, "jour", "jours")}</span>` : ""}</p></header>
-      ${revisionBlock(rev)}${nextBlock(rev.next)}`;
-    $("#rev-go")?.addEventListener("click", () => {
-      const hero = rev.pending[0];
-      const list = revisionItems(hero);
+      ${revisionBlock(rev)}${cardsLink()}${nextBlock(rev.next)}`;
+    const go = (r) => {
+      const list = revisionItems(r);
       if (!list.length) return toast("Ce cours n'a pas encore de quiz ici : synchronise ton ordinateur.");
-      startSession(list, { title: hero.course, revision: hero });
-    });
+      startSession(list, { title: revLabel(r), revision: r });
+    };
+    const hero = rev.pending[0];
+    $("#rev-go")?.addEventListener("click", () => go(hero));
+    $("#rev-done")?.addEventListener("click", () => validateRevision(hero));
+    $("#rev-rate")?.addEventListener("click", () => askRevRating(hero));
+    app.querySelectorAll("[data-rev-quiz]").forEach((b) => b.addEventListener("click", () => go(rev.pending[Number(b.dataset.revQuiz)])));
+    app.querySelectorAll("[data-rev-ok]").forEach((b) => b.addEventListener("click", () => validateRevision(rev.pending[Number(b.dataset.revOk)])));
+    $("#cards-go")?.addEventListener("click", () => { const { cards } = dailySeries(); startSession(cards, { title: "Cartes du jour", series: true }); });
     return;
   }
   const { cards, questions, left } = dailySeries();
@@ -735,6 +793,27 @@ function renderSubjects() {
     ${list.length ? "" : `<p class="muted center">Pas encore de matière : crée tes quiz et tes cartes sur ton ordinateur.</p>`}`;
 }
 
+// ---------- Planning (mode révision) : la semaine, cours de l'emploi du temps et révisions prévues ----------
+function renderPlanning() {
+  const r = current().meta?.revisions;
+  const week = r?.week || [];
+  const t = today();
+  const label = (day) => {
+    const n = daysBetween(t, parseDay(day));
+    const d = parseDay(day).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+    return n === 0 ? "Aujourd'hui" : n === 1 ? "Demain" : d.charAt(0).toUpperCase() + d.slice(1);
+  };
+  const done = new Set([...S.remote, ...S.log, ...S.outbox].filter((e) => e.kind === "revision").map((e) => `${String(e.payload.at).slice(0, 10)}:${e.payload.course_id}`));
+  const days = [...new Set(week.map((x) => x.day))];
+  const color = (x) => colorOf(courses().find((c) => c.id === x.course_id) || { color: x.color });
+  app.innerHTML = `<header class="home-head"><h1>Planning</h1><p class="date"><span>Tes cours et tes révisions, sur 7 jours</span></p></header>
+    ${days.length ? days.map((day) => `<section class="plan-day"><h3>${esc(label(day))}</h3>${week.filter((x) => x.day === day).map((x) => x.kind === "class"
+      ? `<div class="plan-item is-class"><span>${x.all_day ? "Journée" : hm(x.start)}</span><b>${esc(x.course || "Cours")}</b><small>Cours</small></div>`
+      : `<div class="plan-item${x.state === "done" || done.has(`${day}:${x.course_id}`) ? " is-done" : ""}" style="--c:${color(x)}"><span>${x.start ? hm(x.start) : ""}</span>
+          <b>${esc(revLabel(x))}</b><small>${x.state === "done" || done.has(`${day}:${x.course_id}`) ? "✓ Fait" : `Révision · ${x.minutes || 30} min`}</small></div>`).join("")}</section>`).join("")
+      : `<p class="muted center">Rien de prévu sur 7 jours. Le planning arrive de ton ordinateur à la synchro : ouvre Pirouette dessus.</p>`}`;
+}
+
 // ---------- Réglages ----------
 const sessionChoice = () => { try { return localStorage.getItem("pirouette.sessionTheme") || ""; } catch { return ""; } };
 function renderSettings() {
@@ -742,6 +821,13 @@ function renderSettings() {
     <nav class="list">
       <div class="row static"><span class="row-text"><b>Synchronisation</b><small id="sync-line">${syncLine()}</small></span>
         <button class="icon-btn" type="button" id="sync" aria-label="Synchroniser">${ICON.sync}</button></div>
+    </nav>
+    <h2>Accueil</h2>
+    <nav class="list">
+      <label class="row static switch-row"><span class="row-text"><b>Mode révision</b><small>${revMode()
+        ? "L'accueil suit tes révisions de cours (le quiz de chaque cours, ou « C'est relu ») ; un onglet Planning montre ta semaine."
+        : "L'accueil propose ta séance de cartes et de questions du jour."}</small></span>
+        <input type="checkbox" class="switch" id="rev-mode" ${revMode() ? "checked" : ""}></label>
     </nav>
     <h2>Pendant les quiz et les cartes</h2>
     <div class="seg theme-seg" role="radiogroup" aria-label="Clair ou sombre pendant les quiz">${[["", "Automatique"], ["light", "Clair"], ["dark", "Sombre"]].map(([t, label]) =>
@@ -752,6 +838,11 @@ function renderSettings() {
     <p class="muted small center" style="margin-top:22px">Tes quiz et tes cartes se créent et se modifient sur ton ordinateur ; ici, tu révises. Tes réponses y reviennent toutes seules.</p>
     <p class="muted small center">Version ${esc(WEB_VERSION)}</p>`;
   $("#sync").addEventListener("click", () => syncNow());
+  $("#rev-mode").addEventListener("change", (e) => {
+    try { localStorage.setItem("pirouette.revMode", e.target.checked ? "on" : "off"); } catch {}
+    renderSettings();
+    tabBar("reglages");
+  });
   app.querySelectorAll("[data-session-theme]").forEach((a) => a.addEventListener("click", (e) => {
     e.preventDefault();
     try { localStorage.setItem("pirouette.sessionTheme", a.dataset.sessionTheme); } catch {}
@@ -778,8 +869,7 @@ function shortChapter(title) {
 }
 
 // Une matière : trois onglets pour réviser, comme sur l'ordinateur — Aujourd'hui, Quiz, Cartes
-const isWeak = (card) => Boolean(card.reviews) && (card.last_rating === "again" || card.status === "review"
-  || (card.lapses || 0) >= 2 || (card.ease ?? SRS.START) <= 2.1);
+const isWeak = (card) => Boolean(card.reviews) && (card.last_rating === "again" || (!card.last_rating && card.status === "review"));  // comme srs.is_weak
 function renderSubject(id, tab = "") {
   const course = courses().find((c) => c.id === id);
   if (!course) { location.hash = "#/"; return; }
