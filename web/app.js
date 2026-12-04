@@ -644,10 +644,10 @@ function revisionItems(r) {
   const deck = v.deck[r.course_id]?.cards || [];
   const cards = (r.cards || []).map((id) => deck.find((c) => c.id === id)).filter(Boolean).map((card) => ({ course, card }));
   const questions = (r.questions || []).map(([quizId, index]) => v.quiz[quizId] && asQuestions(v.quiz[quizId]).find((q) => q.index === index)).filter(Boolean);
-  return revMode() ? shuffle(questions) : interleave(shuffle(cards), shuffle(questions));  // mode révision : le quiz du cours
+  return interleave(shuffle(cards), shuffle(questions));  // comme sur l'ordinateur : 20 à 25 cartes et questions mêlées
 }
 const revLabel = (r) => (r.title && r.title.trim().toLowerCase() !== String(r.course || "").trim().toLowerCase() ? `${r.course} · ${r.title}` : r.course);
-const hasQuiz = (r) => Boolean(r.questions?.length);
+const hasQuiz = (r) => Boolean(r.questions?.length || r.cards?.length);  // de quoi faire la révision (cartes ou questions)
 // Valider une révision sans quiz (relue, exercices faits) : l'ordinateur la compte à la synchro et prévoit la suivante
 async function validateRevision(r, score = null) {
   await addEvent("revision", { course_id: r.course_id, file_id: r.file_id, extra: Boolean(r.extra), score });
@@ -676,13 +676,13 @@ function revisionBlock(rev) {
       ${hero.title && hero.title !== hero.course ? `<p class="rev-file">${esc(hero.title)}</p>` : ""}
       <p class="muted">${hero.minutes ? `${hero.minutes} min` : ""}</p>
       <div class="rev-actions" id="rev-actions">${hero.mode === "exercices"
-        ? `<button class="primary" type="button" id="rev-rate">J'ai fait mes exercices</button>${hasQuiz(hero) ? `<button class="link" type="button" id="rev-go">Faire le quiz quand même</button>` : ""}`
+        ? `<button class="primary" type="button" id="rev-rate">J'ai fait mes exercices</button>${hasQuiz(hero) ? `<button class="link" type="button" id="rev-go">Réviser quand même</button>` : ""}`
         : hasQuiz(hero) && hero.mode !== "relecture"
-          ? `<button class="primary" type="button" id="rev-go">Faire le quiz</button><button class="link" type="button" id="rev-done">C'est relu, valider sans quiz</button>`
-          : `<button class="primary" type="button" id="rev-done">C'est relu, valider</button>${hasQuiz(hero) ? `<button class="link" type="button" id="rev-go">Faire le quiz quand même</button>` : ""}`}</div>
+          ? `<button class="primary" type="button" id="rev-go">Commencer</button><button class="link" type="button" id="rev-done">C'est relu, valider sans réviser</button>`
+          : `<button class="primary" type="button" id="rev-done">C'est relu, valider</button>${hasQuiz(hero) ? `<button class="link" type="button" id="rev-go">Réviser quand même</button>` : ""}`}</div>
     </section>
     ${rest.length ? `<section class="rev-list"><h3>Ensuite aujourd'hui</h3>${rest.map((r, i) => `<div class="rev-line" style="--c:${color(r)}"><span>${hm(r.start)}</span><i></i>
-        <b>${esc(revLabel(r))}</b><span class="rev-btns">${hasQuiz(r) && r.mode !== "exercices" ? `<button class="mini" type="button" data-rev-quiz="${i + 1}">Quiz</button>` : ""}
+        <b>${esc(revLabel(r))}</b><span class="rev-btns">${hasQuiz(r) && r.mode !== "exercices" ? `<button class="mini" type="button" data-rev-quiz="${i + 1}">Réviser</button>` : ""}
         <button class="mini" type="button" data-rev-ok="${i + 1}" aria-label="Valider cette révision">✓</button></span></div>`).join("")}</section>` : ""}
     ${rev.done.length ? `<p class="rev-done">✓ Fait aujourd'hui : ${rev.done.map((r) => esc(revLabel(r))).join(", ")}</p>` : ""}`;
 }
@@ -825,7 +825,7 @@ function renderSettings() {
     <h2>Accueil</h2>
     <nav class="list">
       <label class="row static switch-row"><span class="row-text"><b>Mode révision</b><small>${revMode()
-        ? "L'accueil suit tes révisions de cours (le quiz de chaque cours, ou « C'est relu ») ; un onglet Planning montre ta semaine."
+        ? "L'accueil suit tes révisions de cours (cartes et questions de chaque cours, ou « C'est relu ») ; un onglet Planning montre ta semaine."
         : "L'accueil propose ta séance de cartes et de questions du jour."}</small></span>
         <input type="checkbox" class="switch" id="rev-mode" ${revMode() ? "checked" : ""}></label>
     </nav>
