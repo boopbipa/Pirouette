@@ -41,3 +41,28 @@ def test_news_after_a_new_version(tmp_path, monkeypatch):
     assert [kind for kind, _, _ in submitted] == ["quiz", "cards"]
     assert all("Ranvier" in text and "synapse" not in text for _, _, text in submitted)
     assert client.get(f"/api/courses/{cid}/news").json()["units"] == []  # traité : on n'en parle plus
+
+
+def test_news_status_follows_the_update_and_keep_all_clears_it(tmp_path, monkeypatch):
+    """Pendant la mise à jour par Claude, la page suit ce qui arrive ; « Tout garder » vide les éléments dépassés."""
+    from fastapi.testclient import TestClient
+    from app import main
+    from app.mcp_server import Pirouette
+    from app.storage import Store
+    store = Store(tmp_path)
+    monkeypatch.setattr(main, "store", store)
+    client = TestClient(main.app)
+    course = store.create_course("Psychanalyse")
+    store.add_file(course["id"], "reve.txt", b"x", "Le reve est un accomplissement de souhait.")
+    store.save_doc(course["id"], "cards", {"cards": [{"id": "c1", "front": "Reve ?", "back": "Souhait",
+                                                     "source": "Le reve est un accomplissement de souhait.", "status": "new"}]})
+    store.add_file(course["id"], "reve.txt", b"y", "Le contenu manifeste cache un contenu latent. La censure deforme le reve.")
+    before = client.get(f"/api/courses/{course['id']}/news/status").json()
+    assert before["pending"] == 1 and before["outdated"] == 1 and before["cards"] == 1
+    # Claude ajoute des cartes : les nouveautés sont traitées, l'ancienne carte reste à vérifier
+    Pirouette(store).pirouette_ajouter_cartes(course["id"], [{"recto": "Latent ?", "verso": "Caché",
+                                                              "source": "Le contenu manifeste cache un contenu latent."}])
+    now = client.get(f"/api/courses/{course['id']}/news/status").json()
+    assert now["pending"] == 0 and now["outdated"] == 1 and now["cards"] == 2
+    client.post(f"/api/courses/{course['id']}/outdated/keep-all")
+    assert client.get(f"/api/courses/{course['id']}/news/status").json()["outdated"] == 0

@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,32 +15,88 @@ def card(**fields):
 
 def test_intervals_grow_when_the_card_is_known():
     c = card()
-    assert srs.is_due(c, NOW.date()) and srs.preview(c) == {"again": 0, "hard": 1, "good": 2, "easy": 4}
+    assert srs.is_due(c, NOW.date()) and srs.preview(c, NOW.date()) == {"again": 0, "hard": 1, "good": 4, "easy": 14}
     srs.schedule(c, "good", NOW)
-    assert c["status"] == "known" and c["due"] == "2026-09-29" and not srs.is_due(c, NOW.date())
-    srs.schedule(c, "good", NOW)
-    assert c["interval"] == 3
-    srs.schedule(c, "good", NOW)
-    assert c["interval"] == round(3 * 2.5) == 8
-    srs.schedule(c, "easy", NOW)
-    assert c["interval"] > 20 and c["ease"] == 2.65
+    assert c["status"] == "known" and c["due"] == "2026-10-01" and not srs.is_due(c, NOW.date())
+    assert c["stability"] == 3.7145  # FSRS : la stabilité d'une première réponse « bien »
+    seen, when = [c["interval"]], NOW
+    for _ in range(3):  # revue à chaque fois le jour prévu : les intervalles grandissent
+        when += timedelta(days=c["interval"])
+        srs.schedule(c, "good", when)
+        seen.append(c["interval"])
+    assert seen == [4, 15, 49, 146]
+    assert abs(srs.retrievability(c, when.date() + timedelta(days=c["interval"])) - 0.9) < 0.01  # reposée à 90 %
 
 
 def test_forgotten_card_comes_back_today_and_grows_slower():
-    c = card(status="known", interval=10, ease=2.5, reviews=4, due="2026-09-27")
+    c = card(status="known", interval=10, ease=2.5, reviews=4, due="2026-09-27", last_reviewed="2026-09-17T10:00:00")
+    assert srs.memory(c) == (10.0, 5.0) and srs.preview(c, NOW.date())["good"] == 35  # carte d'avant FSRS, convertie
     srs.schedule(c, "again", NOW)
-    assert c["status"] == "review" and c["due"] == "2026-09-27" and c["lapses"] == 1 and c["ease"] == 2.3
-    assert srs.is_weak(c)
+    assert c["status"] == "review" and c["due"] == "2026-09-27" and c["lapses"] == 1
+    assert c["stability"] < 4 and c["difficulty"] > 5 and srs.is_weak(c)  # stabilité bien plus courte, carte plus difficile
     srs.schedule(c, "good", NOW)
-    assert c["interval"] == 2 and not srs.is_weak(c)
+    assert 1 <= c["interval"] <= 4 and not srs.is_weak(c)
+
+
+def test_a_card_reviewed_late_and_still_known_gains_more():
+    on_time = card(status="known", reviews=3, stability=10, difficulty=5, last_reviewed="2026-09-17T10:00:00")
+    late = card(status="known", reviews=3, stability=10, difficulty=5, last_reviewed="2026-08-28T10:00:00")
+    srs.schedule(on_time, "good", NOW)
+    srs.schedule(late, "good", NOW)
+    assert late["stability"] > on_time["stability"] > 10
 
 
 def test_cards_from_before_spaced_repetition():
     known = card(status="known", reviews=1, last_reviewed="2026-09-20T10:00:00")
     assert srs.due_date(known, NOW.date()) == date(2026, 9, 23) and srs.is_due(known, NOW.date())
-    assert srs.preview(known)["good"] == 8  # interval 3 × 2,5
+    assert srs.memory(known) == (3.0, 5.0) and srs.preview(known, NOW.date())["good"] > 3
     review = card(status="review", reviews=1, last_reviewed="2026-09-26T10:00:00")
     assert srs.is_due(review, NOW.date()) and srs.is_weak(review)
+
+
+def test_the_phone_schedules_exactly_like_the_computer(tmp_path):
+    """Le téléphone a sa copie de FSRS (web/app.js) : mêmes réponses, mêmes dates que srs.py."""
+    import json
+    import random
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    if not shutil.which("node"):
+        pytest.skip("node n'est pas installé")
+    source = (Path(__file__).resolve().parent.parent / "web" / "app.js").read_text(encoding="utf-8")
+    start = source.index("const SRS = {")
+    end = source.index("// ---------- Réponses tapées")
+    helpers = """
+      const parseDay = (s) => (s ? new Date(String(s).slice(0, 10) + "T00:00:00Z") : null);
+      const dayOf = (d) => d.toISOString().slice(0, 10);
+      const addDays = (d, n) => new Date(d.getTime() + n * 86400000);
+      const daysBetween = (a, b) => Math.round((b - a) / 86400000);
+    """
+    script = helpers + source[start:end] + """
+      const cases = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+      console.log(JSON.stringify(cases.map(({ card, steps }) => { for (const [rating, at] of steps) schedule(card, rating, at, null); return card; })));
+    """
+    rng = random.Random(7)
+    cases = []
+    for i in range(40):
+        c = card(id=f"c{i}") if i % 3 else card(id=f"c{i}", status="known", reviews=3, interval=rng.choice([1, 4, 12, 40]),
+                                                 ease=rng.choice([1.3, 2.1, 2.5, 3.0]), last_reviewed="2026-09-01T10:00:00")
+        when, steps = NOW, []
+        for _ in range(rng.randint(1, 7)):
+            steps.append([rng.choice(["again", "hard", "good", "good", "good", "easy"]), when.isoformat(timespec="seconds") + "Z"])
+            when += timedelta(days=rng.choice([0, 1, 3, 9, 30]))
+        cases.append({"card": c, "steps": steps})
+    (tmp_path / "cases.json").write_text(json.dumps(cases))
+    (tmp_path / "run.js").write_text(script)
+    phone = json.loads(subprocess.run(["node", str(tmp_path / "run.js"), str(tmp_path / "cases.json")], capture_output=True, text=True, check=True).stdout)
+    for case, theirs in zip(cases, phone):
+        mine = dict(case["card"])
+        for rating, at in case["steps"]:
+            srs.schedule(mine, rating, datetime.fromisoformat(at.rstrip("Z")))
+        assert (mine["interval"], mine["due"], mine["status"], mine.get("lapses", 0)) == \
+               (theirs["interval"], theirs["due"], theirs["status"], theirs.get("lapses", 0)), (case, mine, theirs)
+        assert abs(mine["stability"] - theirs["stability"]) < 1e-3 and abs(mine["difficulty"] - theirs["difficulty"]) < 1e-3
 
 
 @pytest.fixture
@@ -243,3 +299,43 @@ def test_undo_a_card_review_and_change_a_quiz_answer(client):
     client.post(f"/api/quizzes/{quiz['id']}/answers", json={"answers": [{"index": 0, "correct": False}]})
     stats = client.post(f"/api/quizzes/{quiz['id']}/answers", json={"answers": [{"index": 0, "correct": True, "replaces": False}]}).json()
     assert stats["0"]["right"] == 1 and stats["0"]["wrong"] == 0 and stats["0"]["last"] is True
+
+
+def test_a_weak_card_leaves_the_list_once_known_again():
+    c = card(status="known", interval=10, ease=2.5, reviews=4, due="2026-09-27")
+    for _ in range(3):
+        srs.schedule(c, "again", NOW)
+    assert srs.is_weak(c) and c["lapses"] == 3
+    srs.schedule(c, "good", NOW)
+    assert not srs.is_weak(c)  # sue : plus « à retravailler », même souvent oubliée avant
+
+
+def test_memory_view_says_what_is_still_remembered(client):
+    store = main.store
+    bio = store.create_course("Bio")["id"]
+    today = date.today()
+    fresh = card(id="a", status="known", reviews=3, stability=30, difficulty=5, last_reviewed=today.isoformat() + "T08:00:00", last_rating="good")
+    fading = card(id="b", status="known", reviews=3, stability=4, difficulty=5, last_reviewed=(today - timedelta(days=6)).isoformat() + "T08:00:00", last_rating="good")
+    store.save_doc(bio, "cards", {"cards": [fresh, fading, card(id="c")]})
+    m = client.get(f"/api/memory?course={bio}").json()
+    assert m["seen"] == 2 and 85 <= m["pct"] <= 97          # la carte jamais vue ne compte pas
+    assert m["fading"]["count"] == 1 and m["fading"]["items"][0]["card"]["id"] == "b"
+    assert m["history"][-1] == {"day": today.isoformat(), "pct": m["pct"]} and m["trend"] is None
+    assert client.get(f"/api/progress?course={bio}").json()["courses"][0]["memory"] == m["pct"]
+    empty = store.create_course("Vide")["id"]
+    assert client.get(f"/api/memory?course={empty}").json()["pct"] is None
+
+
+def test_readiness_for_the_exam():
+    """Prêt à combien le jour des partiels : en suivant les révisions bien plus qu'en arrêtant ; une carte jamais vue
+    compte 0 si on arrête, et apprise si elle arrive à temps."""
+    from datetime import date, timedelta
+    from app.routes.suivi import _readiness
+    today = date(2026, 11, 2)
+    seen = {"id": "a", "front": "?", "back": "!", "reviews": 2, "stability": 4.0, "difficulty": 5.0,
+            "last_reviewed": "2026-11-01T10:00:00", "due": "2026-11-05", "status": "known"}
+    new = {"id": "b", "front": "?", "back": "!"}
+    plan, stop = _readiness([seen, new], today, today + timedelta(days=30), 20)
+    assert 0 < stop < 50 < plan <= 100          # arrêter : la carte vue s'efface, la nouvelle reste à 0
+    late, _ = _readiness([new] * 10, today, today + timedelta(days=2), 1)
+    assert late < 50                             # 1 nouvelle carte par jour, partiels dans 2 jours : pas le temps

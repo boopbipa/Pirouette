@@ -36,6 +36,39 @@ def parse_version(text: str) -> tuple[int, ...]:
     return tuple(int(n) for n in re.findall(r"\d+", text)[:3]) or (0,)
 
 
+# ---------- Versions bêta (réservées au développeur) ----------
+# Elles sont publiées dans le dépôt PRIVÉ du développement : invisibles pour tout le monde, sauf avec un jeton GitHub
+# en lecture seule sur ce dépôt (Réglages › Mises à jour, réglage caché). Mac Apple Silicon seulement.
+BETA_REPO = os.getenv("PIROUETTE_BETA_REPO", "boopbipa/Quizz-AI")
+FINAL = 10 ** 9  # une version normale passe après toutes ses bêtas : 0.94.0-beta.7 < 0.94.0
+
+
+def version_key(text: str) -> tuple[int, ...]:
+    """« 0.94.0-beta.7 » → (0, 94, 0, 7) ; « 0.94.0 » → (0, 94, 0, FINAL)."""
+    base = parse_version(text)
+    beta = re.search(r"beta\.?(\d+)", text)
+    return (*base, *([0] * (3 - len(base))), int(beta.group(1)) if beta else FINAL)
+
+
+async def _beta_release(client: httpx.AsyncClient, token: str) -> dict | None:
+    """La bêta la plus récente du dépôt privé qui a un .dmg pour ce Mac, ou None."""
+    response = await client.get(f"https://api.github.com/repos/{BETA_REPO}/releases", params={"per_page": 15},
+                                headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}"})
+    if response.status_code in (401, 403, 404):
+        raise PermissionError("jeton refusé")
+    response.raise_for_status()
+    best = None
+    for release in response.json():
+        tag = str(release.get("tag_name", "")).lstrip("v")
+        asset = next((a for a in release.get("assets", []) if a.get("name") == asset_name()), None)
+        if "beta" in tag and asset and (best is None or version_key(tag) > version_key(best[0])):
+            best = (tag, asset, release)
+    if best is None:
+        return None
+    tag, asset, release = best
+    return {"latest": tag, "url": asset.get("url"), "page": release.get("html_url"), "beta": True}
+
+
 WINDOWS = sys.platform == "win32"
 
 
@@ -85,7 +118,7 @@ def pending_app(bundle: Path | None = None) -> Path | None:
     return new_app if (new_app / "Contents").is_dir() else None
 
 
-async def check() -> dict:
+async def check(beta_token: str = "") -> dict:
     """Dernière version publiée : {current, latest, available, url, page, can_install, ready} ou {error}.
     `ready` : la nouvelle version est déjà téléchargée, il ne reste qu'à quitter et rouvrir Pirouette."""
     ready = windows_setup().exists() if WINDOWS else pending_app() is not None
@@ -102,12 +135,42 @@ async def check() -> dict:
     release = response.json()
     latest = str(release.get("tag_name", "")).lstrip("v")
     asset = next((a for a in release.get("assets", []) if a.get("name") == asset_name()), None)
-    return result | {
-        "latest": latest,
-        "available": bool(latest) and parse_version(latest) > parse_version(__version__) and asset is not None,
-        "url": asset and asset.get("browser_download_url"),
-        "page": release.get("html_url"),
+    found = {"latest": latest, "url": asset and asset.get("browser_download_url"), "page": release.get("html_url")}
+    if beta_token and not WINDOWS:
+        try:
+            async with httpx.AsyncClient(timeout=8, follow_redirects=True) as client:
+                beta = await _beta_release(client, beta_token)
+            if beta and (not latest or not asset or version_key(beta["latest"]) > version_key(latest)):
+                found, asset = beta, True
+            result["beta_error"] = ""
+        except PermissionError:
+            result["beta_error"] = "Jeton GitHub refusé (expiré, ou sans accès au dépôt des bêtas)."
+        except httpx.HTTPError:
+            result["beta_error"] = "Bêtas injoignables pour l'instant."
+    return result | found | {
+        "available": bool(found["latest"]) and version_key(found["latest"]) > version_key(__version__) and bool(asset),
     }
+
+
+def signing_requirement(app: Path) -> str | None:
+    """Ce que macOS exige pour reconnaître cette app (« identifier "fr.pirouette.app" and certificate leaf = H"…" »),
+    ou None si elle n'est pas signée avec un certificat (signature ad hoc, propre à chaque version)."""
+    out = subprocess.run(["codesign", "-d", "-r", "-", str(app)], capture_output=True, text=True)
+    match = re.search(r"designated => (.+)", out.stdout + out.stderr)
+    requirement = match.group(1).strip() if match else ""
+    return requirement if "certificate leaf" in requirement else None
+
+
+def signature_problem(bundle: Path, new_app: Path) -> str | None:
+    """La nouvelle version est-elle bien Pirouette ? Elle doit être intacte et, si l'app en place est signée avec le
+    certificat de Pirouette, signée avec le même. Renvoie le problème à afficher, ou None si tout va bien."""
+    requirement = signing_requirement(bundle)
+    command = ["codesign", "--verify", "--deep", *([f"-R={requirement}"] if requirement else []), str(new_app)]
+    done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode == 0:
+        return None
+    return ("La mise à jour téléchargée n'est pas signée par Pirouette : elle n'a pas été installée. "
+            "Réessaie plus tard, ou télécharge-la depuis la page de Pirouette.")
 
 
 def swap_script(bundle: Path, new_app: Path) -> str:
@@ -249,7 +312,7 @@ def resume_pending() -> None:
         start_swap(bundle, new_app)
 
 
-async def install(url: str, on_progress) -> None:
+async def install(url: str, on_progress, token: str = "") -> None:
     """Télécharge le .dmg, prépare la nouvelle app et lance le remplacement (qui attend que Pirouette soit quittée).
     Windows : télécharge l'installateur, qui se lancera tout seul à la fermeture de Pirouette."""
     if WINDOWS:
@@ -266,7 +329,7 @@ async def install(url: str, on_progress) -> None:
         raise RuntimeError("La mise à jour automatique ne marche que dans l'app Mac.")
     work = Path(tempfile.mkdtemp(prefix="pirouette-maj-"))
     dmg = work / "Pirouette.dmg"
-    await download(url, dmg, on_progress)
+    await download(url, dmg, on_progress, token)
     await on_progress({"type": "status", "message": "Préparation de la nouvelle version…"})
     mount = work / "volume"
     mount.mkdir()
@@ -279,12 +342,20 @@ async def install(url: str, on_progress) -> None:
     finally:
         subprocess.run(["hdiutil", "detach", "-force", str(mount)], capture_output=True)
     shutil.rmtree(work, ignore_errors=True)
+    problem = signature_problem(bundle, new_app)
+    if problem:  # pas la vraie Pirouette (ou fichier abîmé) : rien n'est installé
+        shutil.rmtree(new_app, ignore_errors=True)
+        raise RuntimeError(problem)
     start_swap(bundle, new_app)
 
 
-async def download(url: str, target: Path, on_progress) -> None:
+async def download(url: str, target: Path, on_progress, token: str = "") -> None:
+    # Une bêta (dépôt privé) se télécharge par l'API de GitHub, avec le jeton ; httpx ne renvoie pas le jeton à
+    # l'adresse de stockage vers laquelle GitHub redirige
+    headers = {"Accept": "application/octet-stream", "Authorization": f"Bearer {token}"} \
+        if token and url.startswith("https://api.github.com/") else {}
     async with httpx.AsyncClient(timeout=httpx.Timeout(600, connect=10), follow_redirects=True) as client:
-        async with client.stream("GET", url) as response:
+        async with client.stream("GET", url, headers=headers) as response:
             response.raise_for_status()
             total = int(response.headers.get("content-length") or 0)
             done = 0

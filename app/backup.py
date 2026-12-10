@@ -66,7 +66,7 @@ def make(store, dest: Path | None = None, now: datetime | None = None) -> Path:
             if not path.is_file() or base.resolve() in path.resolve().parents:
                 continue
             if path == root / "settings.json":  # sans la clé API : une sauvegarde peut traîner dans Documents
-                settings = {k: v for k, v in store.get_settings().items() if k != "anthropic_api_key"}
+                settings = {k: v for k, v in store.get_settings().items() if k not in ("anthropic_api_key", "beta", "microsoft")}
                 archive.writestr("settings.json", json.dumps(settings, ensure_ascii=False, indent=2))
             else:
                 archive.write(path, path.relative_to(root))

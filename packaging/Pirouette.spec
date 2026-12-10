@@ -8,6 +8,9 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, co
 
 ROOT = Path(SPECPATH).parent
 VERSION = re.search(r'__version__ = "(.+)"', (ROOT / "app" / "__init__.py").read_text()).group(1)
+# macOS veut des chiffres (« 0.94.0 ») : une bêta « 0.94.0-beta.7 » devient « 0.94.0.7 » pour le Finder
+_beta = re.search(r"-beta\.(\d+)$", VERSION)
+BUNDLE_VERSION = re.match(r"[\d.]+", VERSION).group(0).rstrip(".") + (f".{_beta.group(1)}" if _beta else "")
 
 a = Analysis(
     [str(ROOT / "desktop.py")],
@@ -49,12 +52,12 @@ if sys.platform == "darwin":
         name="Pirouette.app",
         icon=str(ROOT / "packaging" / "Pirouette.icns"),
         bundle_identifier="fr.pirouette.app",
-        version=VERSION,
+        version=BUNDLE_VERSION,
         info_plist={
             "CFBundleName": "Pirouette",
             "CFBundleDisplayName": "Pirouette",
-            "CFBundleShortVersionString": VERSION,
-            "CFBundleVersion": VERSION,
+            "CFBundleShortVersionString": BUNDLE_VERSION,
+            "CFBundleVersion": BUNDLE_VERSION,
             "LSMinimumSystemVersion": "11.0",
             "LSApplicationCategoryType": "public.app-category.education",
             "NSHighResolutionCapable": True,

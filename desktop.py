@@ -92,7 +92,7 @@ def splash_html(error: str = "") -> str:
 
     note = f"<p>{escape(error)}</p>" if error else ""
     return f"""<!doctype html><html lang="fr"><head><meta charset="utf-8"><style>
-html, body {{ margin: 0; height: 100%; background: #FAF8F3; color: #86868B; font: 14px -apple-system, "Segoe UI", sans-serif; }}
+html, body {{ margin: 0; height: 100%; background: #FAF9F7; color: #6B6A67; font: 14px -apple-system, "Segoe UI", sans-serif; }}
 @media (prefers-color-scheme: dark) {{ html, body {{ background: #1C1A18; }} }}
 body {{ display: grid; place-items: center; }} p {{ max-width: 340px; text-align: center; }}
 </style></head><body>{note}</body></html>"""
@@ -333,7 +333,7 @@ def main() -> None:
     window = webview.create_window(
         "Pirouette", html=splash_html(), js_api=DesktopApi(), hidden=True,
         width=1180, height=860, min_size=(420, 560),
-        background_color="#FAF8F3",
+        background_color="#FAF9F7",
         text_select=True,  # indispensable pour sélectionner un mot et demander sa définition
     )
     started: dict = {}

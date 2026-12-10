@@ -2,7 +2,7 @@
 comme un dossier de l'ordinateur, sans installer l'app OneDrive (pour ceux qui travaillent dans le navigateur).
 
 Connexion OAuth 2.0 (code + PKCE, application « publique » : aucun secret dans l'app). Microsoft renvoie vers
-http://localhost:<port de Pirouette>/ ; Pirouette garde le jeton de renouvellement dans settings.json (lisible par
+http://localhost:<port de Pirouette>/ ; Pirouette garde le jeton de renouvellement dans le Trousseau du Mac (keychain.py ; ailleurs dans settings.json, lisible par
 l'utilisateur seul) et ne demande que la lecture (Files.Read, Notes.Read).
 
 Une matière peut suivre un dossier OneDrive ou une section OneNote : `course["cloud"]` = {kind: "drive" | "onenote",
@@ -16,6 +16,7 @@ import hashlib
 import html
 import os
 import re
+import unicodedata
 import secrets
 import time
 from html.parser import HTMLParser
@@ -31,6 +32,15 @@ AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0"
 GRAPH = "https://graph.microsoft.com/v1.0"
 SCOPES = "offline_access User.Read Files.Read Notes.Read"
 TIMEOUT = 30
+RETRIES = 2
+
+
+def _pause(attempt: int, retry_after: str | None = None) -> None:
+    try:
+        wait = min(float(retry_after), 8.0) if retry_after else 1.5 * (attempt + 1)
+    except ValueError:
+        wait = 1.5 * (attempt + 1)
+    time.sleep(wait)
 
 _pending: dict[str, dict] = {}  # connexions en cours : state → {verifier, redirect}
 
@@ -140,11 +150,21 @@ def get(store, path: str, params: dict | None = None, raw: bool = False):
     import httpx
 
     url = path if path.startswith("https://") else f"{GRAPH}{path}"
-    try:
-        response = httpx.get(url, params=params, timeout=TIMEOUT, follow_redirects=True,
-                             headers={"Authorization": f"Bearer {_access_token(store)}"})
-    except httpx.HTTPError as exc:
-        raise MicrosoftError(f"Impossible de joindre Microsoft (connexion Internet ?) : {exc}") from exc
+    # OneNote répond souvent mal au premier appel (carnets pas encore « réveillés » : erreur 5xx, 429, délai
+    # dépassé) : on réessaie deux fois avant d'afficher une erreur
+    for attempt in range(RETRIES + 1):
+        try:
+            response = httpx.get(url, params=params, timeout=TIMEOUT, follow_redirects=True,
+                                 headers={"Authorization": f"Bearer {_access_token(store)}"})
+        except httpx.HTTPError as exc:
+            if attempt < RETRIES:
+                _pause(attempt)
+                continue
+            raise MicrosoftError(f"Impossible de joindre Microsoft (connexion Internet ?) : {exc}") from exc
+        if (response.status_code == 429 or response.status_code >= 500) and attempt < RETRIES:
+            _pause(attempt, response.headers.get("Retry-After"))
+            continue
+        break
     if response.status_code == 403:
         raise MicrosoftError("Microsoft refuse l'accès à ce contenu (ton école l'a peut-être bloqué pour les applications).")
     if response.status_code == 404:
@@ -244,7 +264,29 @@ def scan(store, course: dict) -> dict:
                 updated.append(src["name"])
         else:
             new.append(src["name"])
-    return {"updated": updated, "new": new, "cloud": [], "missing": False, "google": []}
+    return {"updated": updated, "new": new, "cloud": [], "missing": False, "google": [], "matches": matches(course, new)}
+
+
+def _stem(name: str) -> str:
+    plain = "".join(c for c in unicodedata.normalize("NFD", Path(name).stem.lower()) if unicodedata.category(c) != "Mn")
+    return " ".join(re.findall(r"[a-z0-9]+", plain))
+
+
+def matches(course: dict, names: list[str]) -> dict[str, dict]:
+    """Nouveau cours → cours déjà dans la matière au même nom, dans un autre format (« Neuro C1 » de OneNote pour
+    « Neuro C1.pdf ») : proposé comme sa nouvelle version, qui garde quiz, flashcards et révisions."""
+    by_stem = {}
+    for f in course.get("files") or []:
+        by_stem.setdefault(_stem(f["name"]), f)
+        if f.get("title"):
+            by_stem.setdefault(_stem(f["title"]), f)
+    out = {}
+    for name in names:
+        f = by_stem.get(_stem(name))
+        if f and f["name"].lower() != name.lower():
+            out[name] = {"id": f["id"], "label": f.get("title") or Path(f["name"]).stem,
+                         "kind": Path(f["name"]).suffix.lstrip(".").upper()}
+    return out
 
 
 def take(store, course: dict, names: list[str]) -> list[tuple[str, bytes]]:

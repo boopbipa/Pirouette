@@ -48,6 +48,35 @@ def configured() -> bool:
     return bool(URL and KEY and KEY.isascii() and URL.isascii() and " " not in KEY)
 
 
+PING_EVERY_HOURS = 12
+
+
+def keep_awake(store) -> bool:
+    """Un petit signal au projet Supabase (au plus toutes les 12 heures, à l'ouverture de l'Accueil) : sur l'offre
+    gratuite, un projet sans activité pendant 7 jours est mis en pause, et Social et la synchro avec le téléphone
+    s'arrêtent. Une lecture d'une ligne, sans compte ni donnée envoyée. Renvoie True si le signal est parti."""
+    if not configured():
+        return False
+    from datetime import datetime, timedelta
+    last = store.get_settings().get("online_ping") or ""
+    now = datetime.now()
+    try:
+        if last and now - datetime.fromisoformat(last) < timedelta(hours=PING_EVERY_HOURS):
+            return False
+    except ValueError:
+        pass
+    store.save_settings(online_ping=now.isoformat(timespec="seconds"))
+    headers = {"apikey": KEY, "Authorization": f"Bearer {KEY}"}
+    try:
+        # Une petite écriture (docs/supabase-keepalive.sql) : une lecture seule ne suffisait pas à Supabase
+        answer = httpx.post(f"{URL}/rest/v1/rpc/keepalive", json={}, timeout=8, headers=headers)
+        if answer.status_code >= 400:  # pas encore installée : la lecture d'avant
+            httpx.get(f"{URL}/rest/v1/sync_docs", params={"select": "id", "limit": "1"}, timeout=8, headers=headers)
+    except httpx.HTTPError:
+        return False
+    return True
+
+
 class Online:
     def __init__(self, store, transport: httpx.AsyncBaseTransport | None = None):
         self.store = store

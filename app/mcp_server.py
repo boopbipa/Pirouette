@@ -39,7 +39,8 @@ pirouette_ajouter_cartes. Un fichier « pas encore découpé » se découpe d'ab
 depuis Pirouette), saute l'étape 1 et ne lis que ces chapitres : c'est plus rapide et bien moins coûteux. Tout doit
 venir du texte du cours, avec une citation exacte (« source »). Le texte signale les schémas et images par
 « [Figure …] » : ne les regarde (pirouette_figure) que si le texte ne suffit pas ; une question qui a besoin de la
-figure la cite dans « figure » (Pirouette l'affichera). Quand un cours a une nouvelle version : pirouette_mise_a_jour
+figure la cite dans « figure » (Pirouette l'affichera). Un schéma légendé (noms posés sur les parties d'un dessin) :
+regarde-le et propose un schéma à trous avec pirouette_proposer_schema (l'étudiant vérifiera les zones). Quand un cours a une nouvelle version : pirouette_mise_a_jour
 dit ce qui a changé, pirouette_corriger modifie ou supprime les questions et cartes dépassées. Pour relire des cartes
 ou des questions peu claires (sorties de leur contexte, mal formulées) : pirouette_relire, puis pirouette_corriger. Écris en français sauf demande contraire, tutoie
 l'étudiant, et termine par un résumé court."""
@@ -207,6 +208,23 @@ TOOLS = [
             "figures": {"type": "array", "minItems": 1, "maxItems": MAX_FIGURES, "items": {"type": "string"},
                         "description": "Les repères, sans les crochets : « f1a2b3c4:12 »."},
         }, "required": ["cours", "figures"], "additionalProperties": False},
+    },
+    {
+        "name": "pirouette_proposer_schema",
+        "description": "Propose un schéma à trous sur une figure du cours que tu as regardée (pirouette_figure) : les "
+                       "zones à cacher (une légende, une partie du dessin) et ce qu'elles cachent. Ce n'est qu'une "
+                       "proposition : l'étudiant la vérifie dans Pirouette, ajuste les rectangles, puis crée les cartes. "
+                       "Coordonnées en fractions de l'image entière (0 à 1, origine en haut à gauche), un rectangle "
+                       "un peu plus grand que la légende. N'invente rien : seulement ce qui est écrit sur le schéma.",
+        "inputSchema": {"type": "object", "properties": {
+            "cours": {"type": "string", "description": "Identifiant du cours."},
+            "figure": {"type": "string", "description": "Le repère de la figure, sans les crochets : « f1a2b3c4:12 »."},
+            "titre": {"type": "string", "description": "Ce que montre le schéma, court : « Le neurone »."},
+            "zones": {"type": "array", "minItems": 1, "maxItems": 30, "items": {"type": "object", "properties": {
+                "reponse": {"type": "string", "description": "Ce que cache la zone (la légende)."},
+                "x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"},
+            }, "required": ["reponse", "x", "y", "w", "h"]}},
+        }, "required": ["cours", "figure", "zones"], "additionalProperties": False},
     },
     {
         "name": "pirouette_difficultes",
@@ -596,6 +614,8 @@ class Pirouette:
         if refused:
             lines.append("Refusés — corrige-les et renvoie-les :")
             lines += [f"- {r}" for r in refused]
+        if done:  # des corrections faites : c'est la mise à jour, les « passages nouveaux » sont traités
+            self._news_done(course)
         if fini:
             self.store.forget_previous(course["id"])
             left = sum(len(v) for v in self.store.outdated_items(course["id"]).values())
@@ -674,6 +694,27 @@ class Pirouette:
             content.append({"type": "text", "text": f"Figure {ref} — « {entry['name']} », {where} :"})
             content.append({"type": "image", "data": base64.b64encode(image).decode(), "mimeType": mime})
         return content
+
+    def pirouette_proposer_schema(self, cours: str, figure: str, zones: list, titre: str = "") -> str:
+        course = self._course(cours)
+        entry, key = self._figure(course, figure)
+        ref = f"{entry['id']}:{key}"
+        masks = []
+        for z in list(zones)[:30]:
+            if not isinstance(z, dict):
+                continue
+            try:
+                box = {k: min(1.0, max(0.0, float(z.get(k, 0)))) for k in ("x", "y", "w", "h")}
+            except (TypeError, ValueError):
+                continue
+            answer = " ".join(str(z.get("reponse", "")).split())[:300]
+            if answer and box["w"] > 0 and box["h"] > 0:
+                masks.append(box | {"answer": answer})
+        if not masks:
+            raise ToolError("Aucune zone valable : chaque zone a une « reponse » et un rectangle (x, y, w, h entre 0 et 1).")
+        self.store.add_occlusion_draft(course["id"], ref, str(titre)[:200], masks)
+        return (f"Schéma « {titre or 'sans titre'} » proposé ({len(masks)} zone{'s' if len(masks) > 1 else ''}). "
+                "L'étudiant le vérifie dans Pirouette (page de la matière) avant de créer les cartes.")
 
     def pirouette_difficultes(self, cours: str = "") -> str:
         ids = [self._course(cours)["id"]] if cours else self.store.active_course_ids()

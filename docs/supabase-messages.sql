@@ -50,7 +50,11 @@ create policy "mes conversations" on public.rooms for select to authenticated
 drop policy if exists "créer une conversation" on public.rooms;
 create policy "créer une conversation" on public.rooms for insert to authenticated with check (created_by = auth.uid());
 drop policy if exists "renommer, épingler" on public.rooms;
-create policy "renommer, épingler" on public.rooms for update to authenticated using (public.in_room(id, auth.uid()));
+create policy "renommer, épingler" on public.rooms for update to authenticated
+  using (public.in_room(id, auth.uid())) with check (public.in_room(id, auth.uid()));
+-- Seulement le nom et le message épinglé (pas le type, le créateur ni la date) : voir supabase-rooms-colonnes.sql
+revoke update on public.rooms from authenticated;
+grant update (name, pinned) on public.rooms to authenticated;
 
 -- Membres : on voit les membres de ses conversations ; on y entre si on l'a créée ; un membre ajoute ses amis
 drop policy if exists "membres visibles" on public.room_members;

@@ -136,3 +136,54 @@ def test_claude_reads_markers_and_asks_for_a_figure(tmp_path):
     saved = store.get_quiz(store.list_quizzes(course["id"])[0]["id"])
     assert saved["questions"][0]["figure"] == f"{fid}:4"
     assert json.dumps(chapter_text(text, chapters, 1))  # le texte enregistré n'a pas changé
+
+
+def test_occlusion_cards_one_per_zone(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    from app.storage import Store
+    store = Store(tmp_path)
+    monkeypatch.setattr(main, "store", store)
+    client = TestClient(main.app)
+    course = store.create_course("Neurosciences")
+    png = b"\\x89PNG\\r\\n\\x1a\\n" + b"0" * 100
+    ref = client.post(f"/api/courses/{course['id']}/figures/upload", files={"file": ("neurone.png", png, "image/png")}).json()["ref"]
+    assert ref.startswith("img:")
+    assert client.get(f"/api/courses/{course['id']}/figure", params={"ref": ref}).content == png
+    made = client.post(f"/api/courses/{course['id']}/cards/occlusion", json={"figure": ref, "title": "Le neurone", "masks": [
+        {"x": 0.1, "y": 0.2, "w": 0.2, "h": 0.1, "answer": "Dendrite"}, {"x": 0.6, "y": 0.5, "w": 0.2, "h": 0.1, "answer": "Axone"},
+        {"x": 0.3, "y": 0.3, "w": 0, "h": 0.1, "answer": "vide"}]}).json()["cards"]
+    assert [c["back"] for c in made] == ["Dendrite", "Axone"] and made[0]["front"] == "Le neurone : que cache la zone ?"
+    assert made[0]["mask"] == {"x": 0.1, "y": 0.2, "w": 0.2, "h": 0.1} and len(made[0]["masks"]) == 3
+    assert client.post(f"/api/courses/{course['id']}/figures/upload", files={"file": ("x.exe", b"x", "application/octet-stream")}).status_code == 400
+    # le téléphone ne reçoit pas les schémas à trous (l'image reste sur l'ordinateur)
+    from app import sync
+    docs = sync.build_docs(store) if hasattr(sync, "build_docs") else None
+    if docs:
+        assert not any(c.get("mask") for (k, _), d in docs.items() if k == "deck" for c in d["cards"])
+
+
+def test_claude_proposes_a_diagram_the_student_checks(tmp_path):
+    """Claude propose un schéma à trous sur une figure du cours ; il attend la vérification de l'étudiant, puis
+    devient des cartes (et la proposition disparaît)."""
+    from fastapi.testclient import TestClient
+    from app import main
+    store = Store(tmp_path / "data")
+    main.store = store
+    course = store.create_course("Bio")
+    data = course_pdf()
+    store.add_file(course["id"], "cours.pdf", data, extract_text("cours.pdf", data))
+    fid = store.get_course(course["id"])["files"][0]["id"]
+    content, error = _call(store, "pirouette_proposer_schema", cours=course["id"], figure=f"[Figure {fid}:4]", titre="La cellule",
+                           zones=[{"reponse": "Noyau", "x": 0.4, "y": 0.3, "w": 0.1, "h": 0.05}, {"reponse": "", "x": 0, "y": 0, "w": 0.1, "h": 0.1}])
+    assert not error and "1 zone" in content[0]["text"]
+    content, error = _call(store, "pirouette_proposer_schema", cours=course["id"], figure=f"{fid}:99", zones=[{"reponse": "x", "x": 0, "y": 0, "w": 0.1, "h": 0.1}])
+    assert error
+    client = TestClient(main.app)
+    listed = client.get(f"/api/courses/{course['id']}/figures").json()
+    draft = listed["drafts"][0]
+    assert draft["figure"] == f"{fid}:4" and draft["masks"][0]["answer"] == "Noyau"
+    assert any(f["ref"] == f"{fid}:4" for f in listed["figures"])
+    client.post(f"/api/courses/{course['id']}/cards/occlusion", json={"figure": draft["figure"], "masks": draft["masks"], "draft": draft["id"]})
+    after = client.get(f"/api/courses/{course['id']}/figures").json()
+    assert after["drafts"] == [] and next(f for f in after["figures"] if f["ref"] == f"{fid}:4")["used"]

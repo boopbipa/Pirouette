@@ -400,3 +400,26 @@ def test_live_quiz_two_players(tmp_path, fake):
     assert [(p["pseudo"], p["score"]) for p in shown["players"]] == [("Alice", 950), ("Bob", 0)]
     with pytest.raises(online.OnlineError, match="Trop tard"):
         run(bob.answer_live(game["id"], 1, "b", 0))  # question pas encore posée
+
+
+def test_keep_awake_pings_at_most_every_12_hours(tmp_path, monkeypatch):
+    import httpx
+    from app import online
+    from app.storage import Store
+    store = Store(tmp_path)
+    calls = []
+    monkeypatch.setattr(online, "URL", "https://exemple.supabase.co")
+    monkeypatch.setattr(online, "KEY", "cle-publique")
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: calls.append(url) or httpx.Response(200, json=[]))
+    monkeypatch.setattr(httpx, "post", lambda url, **kw: calls.append(url) or httpx.Response(404, json={}))
+    # La fonction d'écriture n'est pas installée : on retombe sur la lecture
+    assert online.keep_awake(store) is True and calls == ["https://exemple.supabase.co/rest/v1/rpc/keepalive",
+                                                          "https://exemple.supabase.co/rest/v1/sync_docs"]
+    calls.clear()
+    assert online.keep_awake(store) is False and calls == []              # pas deux fois en 12 h
+    store.save_settings(online_ping="2020-01-01T00:00:00")
+    monkeypatch.setattr(httpx, "post", lambda url, **kw: calls.append(url) or httpx.Response(200, json="2026-01-01"))
+    assert online.keep_awake(store) is True and calls == ["https://exemple.supabase.co/rest/v1/rpc/keepalive"]  # l'écriture suffit
+    monkeypatch.setattr(online, "KEY", "")
+    store.save_settings(online_ping="")
+    assert online.keep_awake(store) is False                               # pas de projet en ligne : rien

@@ -63,6 +63,10 @@ else
   codesign --force --deep --sign - dist/Pirouette.app
 fi
 codesign --verify --deep dist/Pirouette.app
+# La même vérification que fera Pirouette avant d'installer une mise à jour (updater.signature_problem) : si elle
+# échoue ici, la mise à jour serait refusée chez tout le monde
+REQ="$(codesign -d -r - dist/Pirouette.app 2>&1 | sed -n 's/^designated => //p')"
+case "$REQ" in *"certificate leaf"*) codesign --verify --deep "-R=$REQ" dist/Pirouette.app && echo "✓ Vérification de mise à jour : signature reconnue" ;; esac
 codesign -dr - dist/Pirouette.app 2>&1 | tail -1  # l'exigence que macOS retient pour les autorisations
 
 echo "→ Image disque"

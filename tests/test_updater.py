@@ -107,3 +107,70 @@ def test_swap_waits_for_the_window_only(tmp_path):
         for proc in (window, claude, swap):
             if proc.poll() is None:
                 proc.kill()
+
+
+def test_beta_versions_sort_before_their_final_version():
+    k = updater.version_key
+    assert k("0.93.0") < k("0.94.0-beta.3") < k("0.94.0-beta.12") < k("v0.94.0") < k("0.94.1-beta.1")
+
+
+def test_betas_come_from_the_private_repo_only_with_a_token(monkeypatch):
+    import asyncio
+
+    class Response:
+        def __init__(self, data, status=200):
+            self._data, self.status_code = data, status
+
+        def json(self):
+            return self._data
+
+        def raise_for_status(self):
+            pass
+
+    calls = []
+
+    class Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params=None, headers=None):
+            calls.append((url, (headers or {}).get("Authorization")))
+            if "releases/latest" in url:
+                return Response({"tag_name": "v0.93.0", "assets": [{"name": updater.asset_name(), "browser_download_url": "https://github.com/x.dmg"}]})
+            return Response([{"tag_name": "v0.94.0-beta.4", "assets": [{"name": updater.asset_name(), "url": "https://api.github.com/repos/boopbipa/Quizz-AI/releases/assets/9"}]},
+                             {"tag_name": "v0.94.0-beta.2", "assets": [{"name": updater.asset_name(), "url": "u"}]}])
+
+    monkeypatch.setattr(updater.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(updater, "__version__", "0.93.0")
+    monkeypatch.setattr(updater, "WINDOWS", False)
+    plain = asyncio.run(updater.check())
+    assert plain["latest"] == "0.93.0" and not plain["available"] and len(calls) == 1
+    beta = asyncio.run(updater.check("jeton"))
+    assert beta["latest"] == "0.94.0-beta.4" and beta["available"] and beta["beta"]
+    assert beta["url"].startswith("https://api.github.com/repos/boopbipa/Quizz-AI/") and calls[-1][1] == "Bearer jeton"
+
+
+def test_an_update_signed_by_someone_else_is_refused(tmp_path, monkeypatch):
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        class Done:
+            stdout, stderr, returncode = "", "", 0
+        done = Done()
+        if command[:2] == ["codesign", "-d"]:
+            done.stderr = 'designated => identifier "fr.pirouette.app" and certificate leaf = H"abc"'
+        elif "autre" in command[-1]:
+            done.returncode = 3
+        return done
+
+    monkeypatch.setattr(updater.subprocess, "run", run)
+    assert updater.signature_problem(tmp_path / "Pirouette.app", tmp_path / "Pirouette.app.nouvelle") is None
+    assert calls[-1][3] == '-R=identifier "fr.pirouette.app" and certificate leaf = H"abc"'
+    assert "pas signée par Pirouette" in updater.signature_problem(tmp_path / "Pirouette.app", tmp_path / "autre.app")

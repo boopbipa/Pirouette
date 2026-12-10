@@ -51,7 +51,7 @@ def test_placed_at_the_chosen_hour_after_classes():
     assert revplan.key_in(a.notes) == a.key
 
 
-def _setup(tmp_path, monkeypatch):
+def _setup(tmp_path, monkeypatch, mode="detail"):
     store = Store(tmp_path)
     monkeypatch.setattr(main, "store", store)
     # Pas de mise à jour en arrière-plan vers le vrai Calendrier (sur le Mac des tests, elle attendrait une autorisation)
@@ -62,6 +62,7 @@ def _setup(tmp_path, monkeypatch):
     fid = store.get_course(course["id"])["files"][0]["id"]
     state = main._calendar_state()
     state["enabled"] = True
+    state["mode"] = mode
     main._calendar_save(state)
     return store, course["id"], fid
 
@@ -228,3 +229,87 @@ def test_an_existing_duplicate_of_a_missed_revision_is_removed():
     cal.create(old), cal.create(new)
     revplan.sync(cal, [new], {}, lambda k: False, now)
     assert [e["start"].date().isoformat() for e in cal.items.values()] == ["2026-11-11"]
+
+
+def test_a_revision_done_today_never_breaks_the_week(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    store, cid, fid = _setup(tmp_path, monkeypatch)
+    client = TestClient(main.app)
+    client.post(f"/api/revisions/{cid}/{fid}/done", json={"score": 1})
+    done = [r for r in client.get("/api/agenda/week").json()["revisions"][date.today().isoformat()] if r["state"] == "done"]
+    assert done and all(("start" in r) == ("end" in r) for r in done)  # une heure complète, ou pas d'heure du tout
+    assert all("T" in r["start"] for r in done if "start" in r)
+
+
+def _second_course(store, today):
+    other = store.create_course("Psychologie")
+    store.add_file(other["id"], "CM2.pdf", b"%PDF", "texte")
+    store.add_card(other["id"], "Q2", "R2")
+    return other["id"], store.get_course(other["id"])["files"][0]["id"]
+
+
+def test_daily_one_block_per_day(tmp_path, monkeypatch):
+    store, cid, fid = _setup(tmp_path, monkeypatch, mode="daily")
+    today = date.today()
+    _second_course(store, today)
+    cal = FakeCalendar()
+    now = datetime.combine(today, datetime.min.time()) + timedelta(hours=9)
+    main._calendar_sync(now, cal)
+    todays = [e for e in cal.items.values() if e["start"].date() == today]
+    assert len(todays) == 1, "un seul bloc pour la journée"
+    block = todays[0]
+    assert block["start"].hour == 18 and "Neurosciences" in block["title"] and "Psychologie" in block["title"]
+    assert "Neurosciences" in block["notes"] and "Psychologie" in block["notes"]
+    assert revplan.key_in(block["notes"]) == revplan.day_key(today.isoformat())
+    # Le planning de Pirouette montre les deux révisions dans le bloc, l'une après l'autre
+    days = main._timed_revisions(main._agenda().load(), main._agenda(), store.list_courses())
+    revs = sorted(days[today.isoformat()], key=lambda r: r["start"])
+    assert revs[0]["start"].endswith("18:00") and revs[1]["start"] > revs[0]["start"]
+
+
+def test_daily_block_moved_in_calendar_moves_the_day(tmp_path, monkeypatch):
+    store, cid, fid = _setup(tmp_path, monkeypatch, mode="daily")
+    today = date.today()
+    oid, ofid = _second_course(store, today)
+    cal = FakeCalendar()
+    now = datetime.combine(today, datetime.min.time()) + timedelta(hours=9)
+    main._calendar_sync(now, cal)
+    eid, block = cal.by_key(revplan.day_key(today.isoformat()))
+    # À 20 h 30 : tout le jour suit, et Pirouette ne le remet pas à 18 h
+    cal.move(eid, block["start"].replace(hour=20, minute=30), block["start"].replace(hour=20, minute=30) + (block["end"] - block["start"]))
+    main._calendar_sync(now, cal)
+    main._calendar_sync(now, cal)
+    assert cal.items[eid]["start"].hour == 20 and cal.items[eid]["start"].minute == 30
+    days = main._timed_revisions(main._agenda().load(), main._agenda(), store.list_courses())
+    assert min(r["start"] for r in days[today.isoformat()]).endswith("20:30")
+    # Au lendemain : les deux révisions y passent
+    tomorrow = today + timedelta(days=1)
+    cal.move(eid, cal.items[eid]["start"] + timedelta(days=1), cal.items[eid]["end"] + timedelta(days=1))
+    main._calendar_sync(now, cal)
+    for course_id in (cid, oid):
+        entry = store.get_course(course_id)["files"][0]
+        assert entry["rev"]["due"] == tomorrow.isoformat()
+    assert len([e for e in cal.items.values() if e["start"].date() == tomorrow]) == 1
+    assert not [e for e in cal.items.values() if e["start"].date() == today]
+
+
+def test_daily_block_deleted_postpones_and_old_events_are_replaced(tmp_path, monkeypatch):
+    store, cid, fid = _setup(tmp_path, monkeypatch, mode="detail")
+    today = date.today()
+    cal = FakeCalendar()
+    now = datetime.combine(today, datetime.min.time()) + timedelta(hours=9)
+    main._calendar_sync(now, cal)
+    assert cal.by_key(revplan.key_of(cid, fid, today.isoformat()))
+    # On passe au bloc par jour : l'ancien événement par cours est remplacé
+    state = main._calendar_state()
+    state["mode"] = "daily"
+    main._calendar_save(state)
+    main._calendar_sync(now, cal)
+    keys = [revplan.key_in(e["notes"]) for e in cal.items.values()]
+    assert revplan.day_key(today.isoformat()) in keys and revplan.key_of(cid, fid, today.isoformat()) not in keys
+    # Supprimé à la main : la révision passe au lendemain, et le bloc n'est pas recréé aujourd'hui
+    eid, _ = cal.by_key(revplan.day_key(today.isoformat()))
+    cal.delete(eid)
+    main._calendar_sync(now, cal)
+    assert store.get_course(cid)["files"][0]["rev"]["due"] == (today + timedelta(days=1)).isoformat()
+    assert not [e for e in cal.items.values() if e["start"].date() == today]

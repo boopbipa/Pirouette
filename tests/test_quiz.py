@@ -182,3 +182,35 @@ def test_explanations_start_directly():
     assert strip_course_intro("Selon le cours, le GABA est inhibiteur.") == "Le GABA est inhibiteur."
     assert strip_course_intro("Le cours stipule qu'il ralentit l'activité.") == "Il ralentit l'activité."
     assert strip_course_intro("Le cortex est la couche externe.") == "Le cortex est la couche externe."
+
+
+def test_decoys_for_a_card_shown_as_multiple_choice():
+    """Les mauvaises réponses d'une carte en QCM : vraisemblables, jamais une réponse qui redit la question."""
+    from app import main
+    card = {"id": "a", "front": "Comment le garçon vit-il l'angoisse de castration ?", "scope": ["Œdipe"],
+            "back": "Il redoute la castration comme réalisation d'une menace paternelle en réponse à ses activités sexuelles."}
+    deck = [card,
+            {"id": "b", "front": "Quelle angoisse ?", "back": "L'angoisse de castration.", "scope": ["Œdipe"]},
+            {"id": "c", "front": "La fille ?", "back": "Comme un préjudice subi qu'elle cherche à nier, compenser ou réparer.", "scope": ["Œdipe"]},
+            {"id": "d", "front": "Anamnèse ?", "back": "L'évocation volontaire du passé ; les renseignements recueillis auprès d'un malade.", "scope": ["Méthode"]},
+            {"id": "e", "front": "Le surmoi ?", "back": "L'héritier du complexe d'Œdipe, qui intériorise les interdits parentaux.", "scope": ["Œdipe"]},
+            {"id": "f", "front": "Oui ?", "back": "Oui.", "scope": []}]
+    picked = main._decoys(card, deck)
+    assert len(picked) == 3 and "L'angoisse de castration." not in picked and card["back"] not in picked
+    assert "Comme un préjudice subi qu'elle cherche à nier, compenser ou réparer." in picked   # même chapitre, même forme
+    assert "Oui." not in picked                                                                # bien trop court
+
+
+def test_decoys_keep_the_same_kind_of_answer():
+    # « Qui… ? » → des noms, pas une définition
+    from app import main
+    card = {"id": "c1", "front": "Qui est le père fondateur de la philosophie ?", "back": "Socrate."}
+    deck = [card,
+            {"id": "c2", "front": "Qu'est-ce que l'étymologie ?", "back": "L'étude de la racine des mots."},
+            {"id": "c3", "front": "Qui a fondé l'anthropologie structurale ?", "back": "Claude Lévi-Strauss."},
+            {"id": "c4", "front": "Qui sont les grands psychanalystes ?", "back": "Freud, Winnicott, Jung."},
+            {"id": "c5", "front": "Qui a écrit la République ?", "back": "Platon."},
+            {"id": "c6", "front": "Qu'est-ce que la maïeutique ?", "back": "L'art de faire accoucher les esprits."}]
+    picked = main._decoys(card, deck)
+    assert "L'étude de la racine des mots." not in picked
+    assert "L'art de faire accoucher les esprits." not in picked

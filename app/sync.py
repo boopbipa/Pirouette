@@ -46,10 +46,11 @@ def build_docs(store) -> dict[tuple[str, str], dict]:
                         "files": [{"id": f["id"], "name": file_label(f)} for f in files],
                         "quiz_files": {q["id"]: file_of(course, q) for q in quizzes
                                        if q.get("course_id") == course["id"] and len(files) > 1}})
-        cards = (store.get_doc(course["id"], "cards") or {}).get("cards", [])
+        cards = [c for c in (store.get_doc(course["id"], "cards") or {}).get("cards", []) if not c.get("mask")]
         if cards:
             docs[("deck", course["id"])] = {"course_id": course["id"],
-                                            "cards": [{k: v for k, v in c.items() if k not in CARD_SKIP} for c in cards]}
+                                            "cards": [{k: v for k, v in c.items() if k not in CARD_SKIP} for c in cards
+                                                      if not c.get("mask")]}  # schémas à trous : l'image reste ici
     since = (date.today() - timedelta(days=ACTIVITY_DAYS)).isoformat()
     docs[("meta", "all")] = {
         "name": store.get_profile().get("name") or "",

@@ -18,6 +18,7 @@ import json
 import math
 import re
 import shutil
+import unicodedata
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -36,7 +37,7 @@ def file_of(course: dict, item: dict) -> str | None:
         return None
     for source in item.get("sources") or item.get("origin") or []:
         name = str(source).split(" — ")[0]
-        match = next((f["id"] for f in files if f["name"] == name), None)
+        match = next((f["id"] for f in files if f["name"] == name or name in (f.get("aliases") or [])), None)
         if match:
             return match
     norm = lambda t: " ".join(re.findall(r"\w+", str(t).lower()))  # noqa: E731
@@ -46,6 +47,12 @@ def file_of(course: dict, item: dict) -> str | None:
         if titles & wanted:
             return f["id"]
     return files[0]["id"]
+
+
+def natural_key(text: str) -> list:
+    """Pour ranger « C2 » avant « C10 » : les nombres comptent comme des nombres, sans casse ni accents."""
+    plain = "".join(c for c in unicodedata.normalize("NFD", str(text).lower()) if unicodedata.category(c) != "Mn")
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part) for part in re.findall(r"\d+|\D+", plain)]
 
 
 def file_label(entry: dict) -> str:
@@ -122,16 +129,59 @@ class Store:
         _write(self.root / "profile.json", profile)
         return profile
 
-    def get_settings(self) -> dict:
+    # Les réglages secrets : dans le Trousseau du Mac quand c'est possible (voir keychain.py), sinon dans le fichier
+    SECRET_SETTINGS = ("anthropic_api_key", "microsoft", "beta")
+
+    def _file_settings(self) -> dict:
         path = self.root / "settings.json"
         return _read(path) if path.exists() else {}
 
-    def save_settings(self, **changes) -> dict:
-        settings = self.get_settings() | changes
-        settings = {k: v for k, v in settings.items() if v not in (None, "")}
+    def _secrets(self) -> dict | None:
+        """Les secrets du Trousseau (lus une fois par lancement), ou None s'il ne sert pas ici ou ne répond pas.
+        La première fois, ceux du fichier y sont déplacés (et retirés du fichier seulement une fois relus)."""
+        from . import keychain
+
+        if not keychain.enabled():
+            return None
+        if not hasattr(self, "_secret_cache"):
+            found = keychain.read(self.root)
+            in_file = {k: v for k, v in self._file_settings().items() if k in self.SECRET_SETTINGS}
+            if found is not None and in_file:
+                merged = found | in_file
+                if keychain.write(self.root, merged):
+                    found = merged
+                    self._write_settings({k: v for k, v in self._file_settings().items() if k not in self.SECRET_SETTINGS})
+                else:
+                    found = None  # le Trousseau n'a pas voulu : on reste sur le fichier
+            self._secret_cache = found
+        return self._secret_cache
+
+    def _write_settings(self, settings: dict) -> None:
         path = self.root / "settings.json"
         _write(path, settings)
         path.chmod(0o600)
+
+    def get_settings(self) -> dict:
+        return self._file_settings() | (self._secrets() or {})
+
+    def save_settings(self, **changes) -> dict:
+        from . import keychain
+
+        settings = self.get_settings() | changes
+        settings = {k: v for k, v in settings.items() if v not in (None, "")}
+        secrets = self._secrets()
+        if secrets is None:  # pas de Trousseau : tout dans le fichier, comme avant
+            self._write_settings(settings)
+            return settings
+        if any(k in self.SECRET_SETTINGS for k in changes):
+            wanted = {k: v for k, v in settings.items() if k in self.SECRET_SETTINGS}
+            if keychain.write(self.root, wanted):
+                self._secret_cache = wanted
+            else:  # écriture refusée : on garde ces secrets dans le fichier plutôt que de les perdre
+                self._secret_cache = None
+                self._write_settings(settings)
+                return settings
+        self._write_settings({k: v for k, v in settings.items() if k not in self.SECRET_SETTINGS})
         return settings
 
     def stats(self, today: date | None = None) -> dict:
@@ -249,7 +299,7 @@ class Store:
         return sorted(items, key=lambda i: srs.weakness(i["card"]))
 
     def weak_questions(self, course_ids: list[str] | None = None) -> list[dict]:
-        """Questions de quiz ratées la dernière fois, ou plus souvent ratées que réussies."""
+        """Questions de quiz ratées la dernière fois (réussie ensuite : elle sort de la liste)."""
         items = []
         for path in self.quizzes_dir.glob("*.json"):
             quiz = _read(path)
@@ -257,7 +307,7 @@ class Store:
                 continue
             for key, stat in (quiz.get("stats") or {}).items():
                 index = int(key)
-                if index < len(quiz["questions"]) and (stat.get("last") is False or stat["wrong"] > stat["right"]):
+                if index < len(quiz["questions"]) and stat.get("last") is False:  # ratée la dernière fois
                     items.append({"quiz": quiz, "index": index, "stat": stat})
         return sorted(items, key=lambda i: (i["stat"]["right"] - i["stat"]["wrong"], i["stat"].get("date") or ""))
 
@@ -548,10 +598,17 @@ class Store:
         ext = re.sub(r"[^a-z0-9.]", "", Path(name).suffix.lower()) or ".bin"
         (files_dir / f"{entry['id']}{ext}.orig").write_bytes(data)
         (files_dir / f"{entry['id']}.txt").write_text(text, encoding="utf-8")
+        if existing and existing["name"] != name and existing["name"] not in existing.setdefault("aliases", []):
+            existing["aliases"].append(existing["name"])  # remplacé par un fichier d'un autre nom : ses quiz le citent
         entry.update(name=name, size=len(data), chars=len(text), updated_at=_now(), revisions=entry["revisions"] + 1,
                      chapters=chapters or [], chapters_by=chapters_by, extract_version=extract_version)
         if existing is None:
+            # Les cours déjà rangés par nom (C1, C2, C10…) le restent : le nouveau se glisse à sa place ; un ordre
+            # choisi à la main n'est pas touché (le nouveau va à la fin)
+            keys = [natural_key(file_label(f)) for f in course["files"]]
             course["files"].append(entry)
+            if keys == sorted(keys):
+                course["files"].sort(key=lambda f: natural_key(file_label(f)))
         course["version"] += 1
         course["updated_at"] = _now()
         self._save_course(course)
@@ -567,6 +624,33 @@ class Store:
             path.unlink()
         course["version"] += 1
         course["updated_at"] = _now()
+        self._save_course(course)
+        return course
+
+    def rename_source(self, course_id: str, file_id: str, name: str) -> None:
+        """Le cours prend le nom d'un autre fichier (sa nouvelle version, ex. une page OneNote à la place du PDF) :
+        l'import qui suit le reconnaît et le met à jour, sans perdre quiz, flashcards ni révisions."""
+        course = self.get_course(course_id)
+        entry = next((f for f in course["files"] if f["id"] == _check_id(file_id, 8)), None)
+        if entry is None:
+            raise NotFound(file_id)
+        if entry["name"] != name:
+            aliases = entry.setdefault("aliases", [])
+            if entry["name"] not in aliases:
+                aliases.append(entry["name"])
+            entry.setdefault("title", Path(entry["name"]).stem)  # le nom affiché ne change pas
+            entry["name"] = name
+            self._save_course(course)
+
+    def order_files(self, course_id: str, order: list[str] | None = None) -> dict:
+        """L'ordre des cours (fichiers) d'une matière : celui donné (les identifiants), sinon rangés par nom, les
+        nombres dans l'ordre (C2 avant C10)."""
+        course = self.get_course(course_id)
+        if order is None:
+            course["files"].sort(key=lambda f: natural_key(file_label(f)))
+        else:
+            rank = {fid: i for i, fid in enumerate(order)}
+            course["files"].sort(key=lambda f: rank.get(f["id"], len(rank)))  # stable : les absents restent à la fin
         self._save_course(course)
         return course
 
@@ -776,6 +860,59 @@ class Store:
         deck["cards"].append(card)
         _write(self._doc_path(course_id, "cards"), deck)
         return card
+
+    def add_occlusion_cards(self, course_id: str, figure: str, masks: list[dict], title: str = "",
+                            origin: list[str] | None = None) -> list[dict]:
+        """Schéma à trous : une carte par zone cachée. Le recto montre le schéma avec cette zone masquée (les autres
+        visibles), le verso la révèle avec sa réponse. Les zones sont en fractions de l'image (0 à 1)."""
+        course = self.get_course(course_id)
+        deck = self.get_doc(course_id, "cards") or {"course_id": course_id, "course_name": course["name"],
+                                                    "cards": [], "created_at": _now()}
+        group = uuid.uuid4().hex[:8]
+        boxes = [{k: round(min(1.0, max(0.0, float(m.get(k, 0)))), 4) for k in ("x", "y", "w", "h")} for m in masks]
+        made = []
+        for i, (m, box) in enumerate(zip(masks, boxes)):
+            answer = " ".join(str(m.get("answer", "")).split())[:300]
+            if not answer or box["w"] <= 0 or box["h"] <= 0:
+                continue
+            made.append({"id": uuid.uuid4().hex[:8], "front": (title.strip()[:200] or "Schéma") + " : que cache la zone ?",
+                         "back": answer, "source": "", "status": "new", "reviews": 0, "last_reviewed": None,
+                         "scope": [], "origin": origin or [], "created_at": _now(), "manual": True,
+                         "figure": figure, "mask": box, "masks": boxes, "group": group, "zone": i})
+        deck["cards"].extend(made)
+        _write(self._doc_path(course_id, "cards"), deck)
+        return made
+
+    # Schémas à trous proposés par Claude (pirouette_proposer_schema), en attente de vérification par l'étudiant
+    def add_occlusion_draft(self, course_id: str, figure: str, title: str, masks: list[dict]) -> dict:
+        course = self.get_course(course_id)
+        drafts = [d for d in course.get("occl_drafts", []) if d["figure"] != figure]  # une proposition par figure
+        draft = {"id": uuid.uuid4().hex[:8], "figure": figure, "title": title, "masks": masks, "created_at": _now()}
+        course["occl_drafts"] = [*drafts, draft][-50:]
+        self._save_course(course)
+        return draft
+
+    def drop_occlusion_draft(self, course_id: str, draft_id: str, skip: bool = False) -> None:
+        """La proposition est faite (cartes créées) ou écartée ; `skip` : ce schéma n'est plus proposé."""
+        course = self.get_course(course_id)
+        draft = next((d for d in course.get("occl_drafts", []) if d["id"] == draft_id), None)
+        course["occl_drafts"] = [d for d in course.get("occl_drafts", []) if d["id"] != draft_id]
+        if skip and draft:
+            course["occl_skipped"] = sorted(set(course.get("occl_skipped", [])) | {draft["figure"]})
+        self._save_course(course)
+
+    def save_image(self, course_id: str, data: bytes, ext: str) -> str:
+        """Une image importée pour un schéma à trous : gardée avec la matière. Renvoie son repère « img:<id> »."""
+        folder = self._course_dir(course_id) / "images"
+        folder.mkdir(exist_ok=True)
+        image_id = uuid.uuid4().hex[:12]
+        (folder / f"{image_id}{ext}").write_bytes(data)
+        return f"img:{image_id}"
+
+    def image_file(self, course_id: str, image_id: str) -> Path | None:
+        if not re.fullmatch(r"[0-9a-f]{12}", image_id or ""):
+            return None
+        return next((self._course_dir(course_id) / "images").glob(f"{image_id}.*"), None)
 
     def remove_card(self, course_id: str, card_id: str) -> dict:
         deck = self.get_doc(course_id, "cards")
@@ -1038,7 +1175,7 @@ class Store:
         cards = 0
         if deck:
             for card in deck.get("cards", []):
-                for key in ("interval", "ease", "due", "lapses", "last_rating"):
+                for key in ("interval", "ease", "stability", "difficulty", "due", "lapses", "last_rating"):
                     card.pop(key, None)
                 card.update(status="new", reviews=0, last_reviewed=None)
                 cards += 1

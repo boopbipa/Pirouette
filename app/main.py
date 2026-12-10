@@ -28,7 +28,7 @@ from pydantic import BaseModel
 
 load_dotenv()
 
-from . import backup, claude_desktop, exchange, figures, local_ai, news, online, microsoft, plan as plans, reminder, revplan, spaced, srs, sync, updater  # noqa: E402
+from . import backup, claude_desktop, exchange, figures, local_ai, news, online, microsoft, plan as plans, priority, reminder, revplan, spaced, srs, sync, updater  # noqa: E402
 from .agenda import Agenda, classes as agenda_classes, subjects as agenda_subjects  # noqa: E402
 from .grounding import Grounding  # noqa: E402
 from .jobs import Jobs  # noqa: E402
@@ -74,6 +74,36 @@ app = FastAPI(title="Pirouette")
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 
+# ---------- Seule la fenêtre de Pirouette parle à ce serveur ----------
+# Le serveur n'écoute que sur cet ordinateur, mais un site web ouvert dans le navigateur peut quand même lui envoyer
+# des requêtes. Deux verrous : (1) l'adresse demandée doit être celle de cet ordinateur (sinon un site peut faire
+# pointer son propre nom de domaine vers 127.0.0.1 et lire les réponses : « DNS rebinding ») ; (2) une action
+# (POST, PUT, DELETE…) ne doit pas venir d'une autre page que Pirouette.
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "testserver"} | {h.strip().lower() for h in os.getenv("PIROUETTE_HOSTS", "").split(",") if h.strip()}
+
+
+def _hostname(value: str) -> str:
+    """« 127.0.0.1:8123 » → « 127.0.0.1 » ; « http://localhost:8123 » → « localhost »."""
+    value = value.strip().lower()
+    if "://" in value:
+        value = value.split("://", 1)[1]
+    value = value.split("/", 1)[0]
+    if value.startswith("["):  # IPv6 : [::1]:8123
+        return value.split("]", 1)[0] + "]"
+    return value.rsplit(":", 1)[0] if ":" in value else value
+
+
+@app.middleware("http")
+async def only_this_computer(request: Request, call_next):
+    if _hostname(request.headers.get("host", "")) not in LOCAL_HOSTS:
+        return JSONResponse({"detail": "Adresse refusée."}, status_code=403)
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin")
+        if (origin and _hostname(origin) not in LOCAL_HOSTS) or request.headers.get("sec-fetch-site") == "cross-site":
+            return JSONResponse({"detail": "Cette action ne vient pas de Pirouette."}, status_code=403)
+    return await call_next(request)
+
+
 @app.exception_handler(NotFound)
 async def not_found(request: Request, exc: NotFound) -> JSONResponse:
     return JSONResponse({"detail": "Élément introuvable"}, status_code=404)
@@ -82,30 +112,21 @@ async def not_found(request: Request, exc: NotFound) -> JSONResponse:
 PALETTE_KEYS = ("accent", "ink", "soft", "d_accent", "d_ink", "d_soft")
 
 
-ICON_COLORS = {"top": "#D36C38", "bottom": "#AE4A22", "eye": "#B9532A"}  # l'icône d'origine (terre cuite)
+ICON_COLORS = {"top": "#B4532A", "bottom": "#B4532A", "eye": "#B4532A"}  # l'icône (aplat terre cuite, sans dégradé)
 
 
 def icon_colors(accent: str | None) -> dict:
-    """Les couleurs de l'icône (le fond en dégradé et les yeux du chat) pour une couleur d'accent : même teinte,
-    le haut un peu plus clair, le bas un peu plus foncé, comme l'icône d'origine autour de sa terre cuite."""
-    import colorsys
+    """Les couleurs de l'icône (le fond et les yeux du chat) pour une couleur d'accent : la couleur choisie, en aplat."""
     if not accent or not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
         return dict(ICON_COLORS)
-    r, g, b = (int(accent[i:i + 2], 16) / 255 for i in (1, 3, 5))
-    h, s, v = colorsys.rgb_to_hsv(r, g, b)
-
-    def hexa(s2: float, v2: float) -> str:
-        return "#" + "".join(f"{round(c * 255):02X}" for c in colorsys.hsv_to_rgb(h, min(1, s2), min(1, v2)))
-    return {"top": hexa(s * .95, v * 1.17), "bottom": hexa(s * 1.04, v * .96), "eye": accent.upper()}
+    return {"top": accent.upper(), "bottom": accent.upper(), "eye": accent.upper()}  # un aplat : la couleur choisie
 
 
 def icon_svg(accent: str | None) -> str:
     """L'icône de l'app, aux couleurs choisies dans Réglages (onglet du navigateur, Dock du Mac)."""
     svg = (ROOT / "static" / "brand" / "icon.svg").read_text(encoding="utf-8")
     colors = icon_colors(accent)
-    for key, original in ICON_COLORS.items():
-        svg = svg.replace(original, colors[key])
-    return svg
+    return svg.replace(ICON_COLORS["top"], colors["top"])
 
 
 def appearance_css(palette: dict | None) -> str:
@@ -141,7 +162,7 @@ async def index(request: Request) -> HTMLResponse:
             text = f"<h1>Connexion impossible</h1><p>{html_escape(str(exc))}</p>"
         return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><title>Pirouette</title>
             <body style="font:16px -apple-system,system-ui,sans-serif;background:#F6F4F0;color:#1D1D1F;display:grid;place-items:center;height:90vh">
-            <div style="max-width:420px;text-align:center">{text}<p style="color:#86868B">Tu peux fermer cet onglet et revenir dans Pirouette.</p></div>""")
+            <div style="max-width:420px;text-align:center">{text}<p style="color:#6E6E73">Tu peux fermer cet onglet et revenir dans Pirouette.</p></div>""")
     # La couleur choisie est insérée directement dans la page : pas de « flash » de la couleur par défaut.
     html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
     html = html.replace("/*APPEARANCE*/", appearance_css(store.get_settings().get("appearance")))
@@ -197,6 +218,7 @@ class SettingsIn(BaseModel):
     welcome_seen: str | None = None     # cartons de bienvenue vus (« 1 ») / dernière version dont on a vu les nouveautés
     backup_mode: str | None = None      # sauvegarde automatique : "open" (à l'ouverture), "week", "off"
     live_intro: bool | None = None      # l'explication du quiz en direct a été vue (montrée une seule fois)
+    progressive: bool | None = None     # mode apprendre : QCM d'abord pour les cartes nouvelles, sans les choix ensuite
 
 
 def _settings_view() -> dict:
@@ -223,6 +245,7 @@ def _settings_view() -> dict:
         "local_ai": store.get_settings().get("local_ai"),
         "shortcuts": store.get_settings().get("shortcuts") or {},
         "keys_instant": bool(store.get_settings().get("keys_instant", False)),
+        "progressive": bool(store.get_settings().get("progressive", True)),
         "theme": store.get_settings().get("theme", "auto"),
         "focus_theme": store.get_settings().get("focus_theme")
         or ("light" if store.get_settings().get("focus_light") else "dark"),
@@ -281,6 +304,8 @@ async def save_settings(body: SettingsIn) -> dict:
         store.save_settings(shortcuts=clean)
     if body.keys_instant is not None:
         store.save_settings(keys_instant=body.keys_instant)
+    if body.progressive is not None:
+        store.save_settings(progressive=body.progressive)
     if body.theme is not None:
         if body.theme not in ("auto", "light", "dark"):
             raise HTTPException(400, "Thème inconnu.")
@@ -827,6 +852,7 @@ async def start_import(course_id: str, files: list[UploadFile] = File(...), simi
 class WatchIn(BaseModel):
     path: str = ""
     names: list[str] = []
+    replace: dict[str, str] | None = None  # nouveau fichier → cours qu'il remplace (même nom, autre format)
 
 
 def _watch_scan(course_id: str, restart_updated: bool = False) -> dict:
@@ -855,7 +881,8 @@ def _watch_scan(course_id: str, restart_updated: bool = False) -> dict:
     store._save_course(course)
     if files:
         job = import_jobs().start(course_id, files, similar=False)
-    return found | {"job": job, "watch": course.get("watch"), "cloud": _cloud_view(course)}
+    return found | {"job": job, "watch": course.get("watch"), "cloud": _cloud_view(course),
+                    "matches": microsoft.matches(course, found["new"])}
 
 
 @app.post("/api/courses/{course_id}/watch")
@@ -893,6 +920,11 @@ async def watch_add(course_id: str, body: WatchIn) -> dict:
     course = store.get_course(course_id)
     if not course.get("watch") and not course.get("cloud"):
         raise HTTPException(400, "Cette matière ne suit aucun dossier.")
+    # « Remplace » : le cours déjà là (le PDF) prend le nom du nouveau fichier ; l'import le met à jour
+    for name, file_id in (body.replace or {}).items():
+        if name in body.names:
+            store.rename_source(course_id, file_id, name)
+    course = store.get_course(course_id)
     try:
         files = await run_in_threadpool(microsoft.take, store, course, body.names) if course.get("cloud") \
             else await run_in_threadpool(watch.take, course, body.names)
@@ -1208,9 +1240,95 @@ async def resolve_outdated(course_id: str, body: OutdatedIn) -> dict:
     return store.outdated_items(course_id)
 
 
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+
+
+@app.get("/api/courses/{course_id}/figures")
+async def course_figures(course_id: str) -> dict:
+    """Les figures repérées dans les cours de la matière (pour un schéma à trous) : une par page ou image, avec
+    celles déjà en cartes (« used »), écartées (« skipped »), et les propositions de Claude à vérifier (« drafts »)."""
+    def build() -> dict:
+        course = store.get_course(course_id)
+        used = {c.get("figure") for c in (store.get_doc(course_id, "cards") or {}).get("cards", []) if c.get("mask")}
+        skipped = set(course.get("occl_skipped", []))
+        out = []
+        for f in course["files"]:
+            pages = store.figure_index(course_id, f["id"]).get("pages", {})
+            kind = "Diapo" if f["name"].lower().endswith(".pptx") else "Page"
+            for page in sorted(pages, key=lambda p: int(p) if p.isdigit() else 0):
+                for key in pages[page]:
+                    ref = f"{f['id']}:{key}"
+                    out.append({"ref": ref, "file": store_file_label(f), "label": f"{kind} {page}",
+                                "used": ref in used, "skipped": ref in skipped})
+        return {"figures": out[:200], "drafts": course.get("occl_drafts", [])}
+    return await run_in_threadpool(build)
+
+
+class DraftIn(BaseModel):
+    skip: bool = False
+
+
+@app.post("/api/courses/{course_id}/figures/drafts/{draft_id}/drop")
+async def drop_draft(course_id: str, draft_id: str, body: DraftIn) -> dict:
+    store.drop_occlusion_draft(course_id, draft_id, body.skip)
+    return {"ok": True}
+
+
+@app.post("/api/courses/{course_id}/figures/skip")
+async def skip_figures(course_id: str) -> dict:
+    """« Plus tard » sur l'encart des schémas : les schémas déjà repérés ne sont plus proposés."""
+    course = store.get_course(course_id)
+    refs = [f"{f['id']}:{k}" for f in course["files"] for keys in store.figure_index(course_id, f["id"]).get("pages", {}).values() for k in keys]
+    course["occl_skipped"] = sorted(set(course.get("occl_skipped", [])) | set(refs))
+    store._save_course(course)
+    return {"ok": True}
+
+
+@app.post("/api/courses/{course_id}/figures/upload")
+async def upload_figure(course_id: str, file: UploadFile = File(...)) -> dict:
+    """Une image importée pour un schéma à trous (capture d'écran, photo du tableau…)."""
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in IMAGE_TYPES:
+        raise HTTPException(400, "Choisis une image (PNG, JPG, WebP ou GIF).")
+    data = await file.read()
+    if len(data) > 15 * 1024 * 1024:
+        raise HTTPException(400, "Image trop lourde (15 Mo au plus).")
+    return {"ref": store.save_image(course_id, data, ext)}
+
+
+class OcclusionIn(BaseModel):
+    figure: str
+    masks: list[dict]
+    title: str = ""
+    draft: str = ""  # la proposition de Claude ainsi vérifiée (retirée une fois les cartes créées)
+
+
+@app.post("/api/courses/{course_id}/cards/occlusion")
+async def add_occlusion(course_id: str, body: OcclusionIn) -> dict:
+    """Schéma à trous : une carte par zone tracée (« que cache la zone ? »)."""
+    if not body.masks:
+        raise HTTPException(400, "Trace au moins une zone à cacher.")
+    course = store.get_course(course_id)
+    file_id = body.figure.partition(":")[0]
+    entry = next((f for f in course["files"] if f["id"] == file_id), None)
+    cards = store.add_occlusion_cards(course_id, body.figure, body.masks[:40], body.title,
+                                      [f"{entry['name']} — schéma"] if entry else [])
+    if not cards:
+        raise HTTPException(400, "Écris la réponse de chaque zone.")
+    if body.draft:
+        store.drop_occlusion_draft(course_id, body.draft)
+    return {"cards": cards}
+
+
 @app.get("/api/courses/{course_id}/figure")
 async def course_figure(course_id: str, ref: str) -> Response:
     """L'image d'une figure du cours (« fichier:clé »), montrée avec la question qui s'en sert."""
+    if ref.startswith("img:"):  # une image importée pour un schéma à trous
+        path = store.image_file(course_id, ref[4:])
+        if path is None:
+            raise HTTPException(404, "Image introuvable")
+        return Response(path.read_bytes(), media_type=IMAGE_TYPES.get(path.suffix.lower(), "image/png"),
+                        headers={"Cache-Control": "max-age=86400"})
     file_id, _, key = ref.partition(":")
     original = store.original_file(course_id, file_id)
     if original is None:
@@ -1242,8 +1360,52 @@ async def analyse_definitions(file: UploadFile | None = File(None), text: str = 
     return result | {"current": store.get_settings().get("definition_rule", "auto")}
 
 
+def _remove_items(course_id: str, file_id: str = "", quizzes: bool = True, cards: bool = True) -> dict:
+    """Supprime les quiz et/ou les cartes d'une matière, ou seulement ceux d'un de ses cours (fichier)."""
+    course = store.get_course(course_id)
+    mine = (lambda item: _file_of(course, item) == file_id) if file_id else (lambda item: True)
+    gone = {"quizzes": 0, "cards": 0}
+    if quizzes:
+        for q in store.list_quizzes(course_id):
+            if mine(q):
+                store.delete_quiz(q["id"])
+                gone["quizzes"] += 1
+    if cards:
+        deck = store.get_doc(course_id, "cards")
+        if deck and deck.get("cards"):
+            kept = [c for c in deck["cards"] if not mine(c)]
+            gone["cards"] = len(deck["cards"]) - len(kept)
+            if gone["cards"]:
+                deck["cards"] = kept
+                store.save_doc(course_id, "cards", deck)
+    return gone
+
+
+class RemoveItemsIn(BaseModel):
+    file: str = ""        # un seul cours de la matière ; vide : toute la matière
+    quizzes: bool = False
+    cards: bool = False
+
+
+@app.post("/api/courses/{course_id}/items/delete")
+async def delete_items(course_id: str, body: RemoveItemsIn) -> dict:
+    """« Supprimer tous les quiz » / « toutes les cartes » (d'un cours ou de la matière), sans toucher aux fichiers."""
+    return await run_in_threadpool(_remove_items, course_id, body.file, body.quizzes, body.cards)
+
+
 @app.delete("/api/courses/{course_id}/files/{file_id}")
-async def delete_file(course_id: str, file_id: str) -> dict:
+async def delete_file(course_id: str, file_id: str, items: bool = False) -> dict:
+    """Retirer un cours. Venu d'un dossier suivi (OneNote, OneDrive, dossier de l'ordinateur) : il n'est plus proposé
+    ensuite (sinon il reviendrait au prochain coup d'œil)."""
+    from . import watch
+
+    course = store.get_course(course_id)
+    entry = next((f for f in course["files"] if f["id"] == file_id), None)
+    if entry is not None and (course.get("cloud") or course.get("watch")):
+        (microsoft if course.get("cloud") else watch).ignore(course, [entry["name"]])
+        store._save_course(course)
+    if items and entry is not None:  # avec ses quiz et ses flashcards (à trouver avant de retirer le fichier)
+        _remove_items(course_id, file_id)
     return store.remove_file(course_id, file_id)
 
 
@@ -1254,6 +1416,17 @@ class FileTitleIn(BaseModel):
 @app.put("/api/courses/{course_id}/files/{file_id}/title")
 async def rename_file(course_id: str, file_id: str, body: FileTitleIn) -> dict:
     return store.rename_file(course_id, file_id, body.title)
+
+
+class FileOrderIn(BaseModel):
+    order: list[str] | None = None  # les identifiants dans l'ordre voulu ; None : rangés par nom
+
+
+@app.put("/api/courses/{course_id}/files-order")
+async def order_files(course_id: str, body: FileOrderIn) -> dict:
+    """Changer l'ordre des cours d'une matière (monter, descendre, ou tout ranger par nom)."""
+    store.order_files(course_id, body.order)
+    return {"ok": True}
 
 
 class MoveFileIn(BaseModel):
@@ -1539,6 +1712,29 @@ async def create_from_news(course_id: str, provider: str = Form("local"), model:
             created.append(_submit_cards(course, provider, model, language, unit["cards"], unit["key"], label, text=text))
     store.forget_previous(course_id)
     return {"jobs": created}
+
+
+@app.get("/api/courses/{course_id}/news/status")
+async def news_status(course_id: str) -> dict:
+    """Pour suivre la mise à jour par Claude depuis la page : ce qui reste à faire, et ce que la matière contient
+    (questions, cartes) pour dire ce qui a été ajouté."""
+    def build() -> dict:
+        course = store.get_course(course_id)
+        units = sum(store.previous_text(course_id, f["id"]) is not None for f in course["files"])
+        questions = sum(int(q.get("count") or 0) for q in store.list_quizzes(course_id))
+        cards = len((store.get_doc(course_id, "cards") or {}).get("cards", []))
+        outdated = sum(len(v) for v in store.outdated_items(course_id).values()) if course["files"] or course.get("flags") else 0
+        return {"pending": units, "outdated": outdated, "flagged": len(course.get("flags") or {}),
+                "questions": questions, "cards": cards}
+    return await run_in_threadpool(build)
+
+
+@app.post("/api/courses/{course_id}/outdated/keep-all")
+async def keep_all_outdated(course_id: str) -> dict:
+    """« Tout garder » : les anciennes questions et cartes peut-être dépassées restent telles quelles."""
+    items = store.outdated_items(course_id)
+    store.keep_outdated(course_id, [q["key"] for q in items.get("questions", [])] + [c["key"] for c in items.get("cards", [])])
+    return store.outdated_items(course_id)
 
 
 @app.post("/api/courses/{course_id}/news/dismiss")
@@ -1891,9 +2087,7 @@ def _card_retry(card: dict) -> str:
 def _question_retry(stat: dict | None) -> str:
     if not stat:
         return ""
-    if stat.get("last") is False:
-        return "Ratée la dernière fois"
-    return "À retravailler" if stat.get("wrong", 0) > stat.get("right", 0) else ""
+    return "Ratée la dernière fois" if stat.get("last") is False else ""
 
 
 def _question_item(entry: dict) -> dict:
@@ -2011,8 +2205,77 @@ def _item_key(item: dict) -> str:
     return f"{item.get('quiz_id')}:{(item.get('question') or {}).get('question')}"
 
 
+def _decoy_words(text: str) -> set[str]:
+    plain = "".join(ch for ch in unicodedata.normalize("NFD", str(text).lower()) if unicodedata.category(ch) != "Mn")
+    return {w for w in re.findall(r"[a-z0-9]+", plain) if len(w) > 3}
+
+
+_DETERMINERS = ("le ", "la ", "les ", "l'", "l’", "un ", "une ", "des ", "du ", "de ", "d'", "d’", "ce ", "cette ", "son ", "sa ", "ses ")
+
+
+def _answer_kind(text: str, question: str = "") -> str:
+    """Le genre d'une réponse : « nom » (Socrate, Freud et Jung), « nombre » (1900, 3 étapes), « phrase » (une
+    définition, « L'étude de la racine des mots »). Une mauvaise réponse d'un autre genre se repère sans rien savoir."""
+    t = str(text).strip().rstrip(".").strip()
+    if re.fullmatch(r"[\d\s.,/–-]+(\s*\w{0,12})?", t) and re.search(r"\d", t):
+        return "nombre"
+    words = re.findall(r"[\wÀ-ÿ'’-]+", t)
+    if words and len(words) <= 6 and not t.lower().startswith(_DETERMINERS):
+        caps = sum(w[:1].isupper() for w in words if len(w) > 2)
+        if caps and caps >= 0.6 * sum(len(w) > 2 for w in words):
+            return "nom"
+    if question.strip().lower().startswith(("qui ", "qui,")) and words and words[0][:1].isupper() \
+            and len(words) <= 4 and not t.lower().startswith(_DETERMINERS):
+        return "nom"
+    return "phrase"
+
+
+def _decoys(card: dict, deck: list[dict], n: int = 3) -> list[str]:
+    """Trois mauvaises réponses vraisemblables pour présenter une carte en QCM (apprendre pas à pas) : des versos
+    d'autres cartes de la matière, du même chapitre d'abord, de longueur et de forme proches de la bonne réponse.
+    Jamais une réponse qui ne fait que reprendre la question (« L'angoisse de castration » pour « Comment le garçon
+    vit-il l'angoisse de castration ? ») ni une réponse identique à la bonne."""
+    import math
+    answer, front = str(card.get("back") or ""), _decoy_words(card.get("front") or "")
+    ans_words = _decoy_words(answer)
+    scope = set(card.get("scope") or [])
+    kind = _answer_kind(answer, card.get("front") or "")
+    seen, scored = {answer.strip().lower()}, []
+    for other in deck:
+        back = str(other.get("back") or "").strip()
+        if other.get("id") == card.get("id") or not back or back.lower() in seen or other.get("mask"):
+            continue
+        words = _decoy_words(back)
+        if not words or len(words & front) >= max(1, 0.6 * len(words)):  # elle redit la question : trop facile
+            continue
+        ratio = max(len(back), 1) / max(len(answer), 1)
+        score = (2.0 if scope & set(other.get("scope") or []) else 0.0)
+        score += 1.5 if 0.5 <= ratio <= 2 else -abs(math.log(ratio))
+        score += 1.0 if (back[:1].isupper() == answer[:1].isupper()) and (back.endswith(".") == answer.endswith(".")) else 0.0
+        score += 1.5 * len(words & ans_words) / max(1, len(words | ans_words))  # même sujet, sans être la même réponse
+        score += 3.0 if _answer_kind(back) == kind else -4.0  # un nom contre des noms, pas contre une définition
+        scored.append((score + random.random() * 0.8, back))
+        seen.add(back.lower())
+    scored.sort(reverse=True)
+    return [back for _, back in scored[:n]]
+
+
+def _with_decoys(result: dict) -> dict:
+    """Ajoute à chaque carte de la séance ses mauvaises réponses pour le QCM (apprendre pas à pas)."""
+    decks: dict[str, list[dict]] = {}
+    for item in result.get("items", []):
+        if item.get("kind") != "card" or item["card"].get("mask"):
+            continue
+        cid = item.get("course_id")
+        if cid not in decks:
+            decks[cid] = (store.get_doc(cid, "cards") or {}).get("cards", [])
+        item["decoys"] = _decoys(item["card"], decks[cid])
+    return result
+
+
 def _without_flagged(result: dict) -> dict:
     """Une question ou une carte signalée fausse n'est plus posée (en attendant d'être corrigée)."""
+    result = _with_decoys(result)
     flagged = store.flagged_keys()
     if not flagged:
         return result
@@ -2036,7 +2299,8 @@ async def _session_request(mode, course, folder, filter, questions, minutes, cha
         result = _session(mode, "", "", filter, questions, minutes, chapter, ids=ids, keep=keep)
         if mode == "quiz":
             size = int(store.get_settings().get("quiz_size", 10)) or SESSION_QUESTIONS
-            items = random.sample(result["items"], min(size, len(result["items"])))
+            items = priority.pick(result["items"], size)  # les questions ratées ou jamais vues sortent plus souvent
+            random.shuffle(items)
             return result | {"items": items, "cards": 0, "questions": len(items)}
         return result
     if file and course and mode != "quiz":
@@ -2058,7 +2322,8 @@ async def _session_request(mode, course, folder, filter, questions, minutes, cha
             owner = store.get_course(course)
             quizzes = {q["id"]: q for q in store.list_quizzes() if q.get("course_id") == course}
             items = [i for i in items if _file_of(owner, quizzes.get(i["quiz_id"], {})) == file]
-        items = random.sample(items, min(size, len(items)))
+        items = priority.pick(items, size)  # selon le taux de réussite de chaque question (voir priority.py)
+        random.shuffle(items)
         return result | {"items": items, "cards": 0, "questions": len(items)}
     return result
 
@@ -2159,9 +2424,8 @@ async def custom_quiz(body: CustomQuizIn) -> dict:
     inside = lambda cid, scope: not chosen or any(cid == k and _same_title(t, scope) for k, t in chosen)  # noqa: E731
     asked = [item for cid, scope, item in questions if inside(cid, scope)]
     deck = [item for cid, scope, item in cards if inside(cid, scope)]
-    random.shuffle(asked)
-    asked.sort(key=lambda i: bool((i["stat"] or {}).get("last")))  # jamais posées ou ratées d'abord
-    asked = asked[:body.questions] if body.questions > 0 else asked
+    # Plus une question est réussie, moins elle sort (ratées et jamais posées d'abord, voir priority.py)
+    asked = priority.pick(asked, body.questions) if body.questions > 0 else asked
     random.shuffle(asked)
     picked = []
     if body.cards > 0:
@@ -2712,6 +2976,9 @@ async def progress(course: str = "", folder: str = "") -> dict:
     for c in data["courses"]:
         c["day"] = {"left": _today_counts([c["id"]]), "done": _done_today([c["id"]])}
         c["ready"] = ready[c["id"]]  # l'avancée globale (★), la même que « Prêt pour les partiels ? »
+        seen = [k for _, cards in store._decks([c["id"]]) for k in cards if k.get("reviews")]
+        # ce qui est encore en mémoire (FSRS), comme dans Suivi › Ta mémoire ; None tant qu'aucune carte n'a été vue
+        c["memory"] = round(100 * sum(srs.retrievability(k, date.today()) for k in seen) / len(seen)) if seen else None
     return data | {
         "exam": exam,
         "today": _today_counts(ids),
@@ -2742,6 +3009,22 @@ def _file_contents(course: dict) -> dict[str, dict]:
             stats = quiz.get("stats") or {}
             found[fid]["questions"] += [{"quiz": quiz, "index": i, "stat": stats.get(str(i))} for i in range(len(quiz["questions"]))]
     return found
+
+
+REVISION_MIN, REVISION_MAX = 20, 25  # le quiz d'une révision de cours : 20 à 25 cartes et questions
+
+
+def _revision_size(cards: list[dict], questions: list[dict], today: date | None = None) -> tuple[int, int]:
+    """(questions, total) du quiz d'une révision de cours : il ne dépend plus de la durée (une longue révision, c'est
+    surtout plus de temps pour relire). 20 quand le cours est bien su, jusqu'à 25 quand il y a beaucoup à revoir
+    (cartes nouvelles, à revoir ou ratées ; questions jamais posées ou ratées la dernière fois). Un peu plus d'un
+    tiers de questions de quiz, le reste en cartes."""
+    today = today or date.today()
+    shaky = sum(1 for c in cards if srs.is_weak(c) or srs.is_new(c) or srs.is_due(c, today))
+    shaky += sum(1 for q in questions if not q.get("stat") or (q.get("stat") or {}).get("last") is False)
+    known = max(1, len(cards) + len(questions))
+    total = REVISION_MIN + round((REVISION_MAX - REVISION_MIN) * min(1.0, shaky / known))
+    return max(3, round(total * 0.4)), total
 
 
 def _revision_minutes(cards: int, questions: int) -> int:
@@ -2792,7 +3075,7 @@ def _revisions(today: date | None = None, now: datetime | None = None) -> dict:
     soon = agenda_classes(data, agenda, courses, now, datetime.combine(today + timedelta(days=2), datetime.min.time()))
     recent = agenda_classes(data, agenda, courses, now - timedelta(hours=20), now)
     by_file, objs = {}, {}
-    # Beaucoup de cours ajoutés d'un coup : leurs premières révisions sont étalées sur les jours suivants
+    # Trop de révisions le même jour (cours ajoutés d'un coup, jours sans réviser) : étalées sur les jours suivants
     loaded = {c["id"]: store.get_course(c["id"]) for c in courses if c.get("files")}
     moved = spaced.spread([(cid, f) for cid, c in loaded.items() for f in c["files"]], today)
     for cid in {cid for cid, c in loaded.items() if any(f in moved for f in c["files"])}:
@@ -2813,7 +3096,7 @@ def _revisions(today: date | None = None, now: datetime | None = None) -> dict:
             item = view | {"course_id": course["id"], "course": course["name"], "color": course.get("color"),
                            "file_id": entry["id"], "title": store_file_label(entry), "kind": spaced.kind(entry["name"]),
                            "cards": len(has["cards"]), "questions": len(has["questions"]),
-                           "minutes": minutes, "minutes_from": source,
+                           "minutes": minutes, "minutes_from": source, "mode": course.get("rev_mode") or "quiz",
                            "added_at": entry.get("added_at") or "", "pre": (entry.get("rev") or {}).get("pre")}
             by_file[(course["id"], entry["id"])] = item
             if view["done_today"]:
@@ -2897,15 +3180,12 @@ def _revisions_with_times() -> dict:
 
 def _revision_picks(course: dict, file_id: str, day: str) -> dict:
     """Les cartes et les questions d'une révision, choisies ici pour le téléphone (ce qu'on rate d'abord, puis ce qui
-    est à revoir ou jamais vu), à la taille de sa durée."""
+    est à revoir ou jamais vu), 20 à 25 en tout selon ce qui est su."""
     contents = _file_contents(course).get(file_id, {"cards": [], "questions": []})
     entry = next((f for f in course["files"] if f["id"] == file_id), {})
-    minutes, source = _minutes_for(course, entry, day, 0)
-    n_questions = REVISION_QUESTIONS if source == "auto" else max(3, round(minutes * 0.3))
-    n_total = REVISION_SIZE if source == "auto" else max(6, round(minutes * 0.9))
+    n_questions, n_total = _revision_size(contents["cards"], contents["questions"])
     today = date.today()
-    weak_q = lambda e: (not (e["stat"] and (e["stat"].get("last") is False or e["stat"]["wrong"] > e["stat"]["right"])), e["stat"] is not None)  # noqa: E731
-    questions = [[e["quiz"]["id"], e["index"]] for e in sorted(contents["questions"], key=weak_q)[:n_questions]]
+    questions = [[e["quiz"]["id"], e["index"]] for e in priority.pick(contents["questions"], n_questions)]
     order = lambda c: (not srs.is_weak(c), not (srs.is_new(c) or srs.is_due(c, today)))  # noqa: E731
     cards = [c["id"] for c in sorted(contents["cards"], key=order)[:max(0, n_total - len(questions))]]
     return {"cards": cards, "questions": questions}
@@ -2915,15 +3195,35 @@ def _revisions_for_phone() -> dict:
     """Ce que le téléphone affiche : la file du jour (à leur heure, avec de quoi faire chaque révision hors connexion)
     et les trois suivantes."""
     revs = _revisions_with_times()
-    keep = ("course_id", "file_id", "course", "title", "start", "end", "minutes", "reason", "late", "extra", "color")
+    keep = ("course_id", "file_id", "course", "title", "start", "end", "minutes", "reason", "late", "extra", "color", "mode")
     today = date.today().isoformat()
     out = []
     for r in revs["today"]:
         item = {k: r.get(k) for k in keep}
         item.update(_revision_picks(store.get_course(r["course_id"]), r["file_id"], today))
         out.append(item)
-    return {"day": today, "today": out, "done": [{k: r.get(k) for k in ("course_id", "file_id", "course")} for r in revs["done"]],
-            "next": [{k: r.get(k) for k in ("course_id", "course", "start", "end", "color")} for r in revs.get("next", [])]}
+    # Le calendrier du téléphone (mode révision) : sur 7 jours, les cours de l'emploi du temps et les révisions prévues
+    week = []
+    agenda = _agenda()
+    data = agenda.load()
+    courses = [c for c in store.list_courses() if c["id"] in set(store.active_course_ids())]
+    days = _timed_revisions(data, agenda, courses)
+    end = date.today() + timedelta(days=7)
+    for day in sorted(days):
+        if today <= day < end.isoformat():
+            week += [{"day": day, "kind": "revision", "course_id": r.get("course_id"), "course": r.get("course"), "title": r.get("title"),
+                      "start": r.get("start"), "end": r.get("end"), "minutes": r.get("minutes"), "state": r.get("state"),
+                      "color": r.get("color")} for r in days[day]]
+    if True:  # les cours de l'emploi du temps (aucun s'il n'y en a pas)
+        start = datetime.combine(date.today(), datetime.min.time())
+        for c in agenda_classes(data, agenda, courses, start, datetime.combine(end, datetime.min.time())):
+            if not c.get("cancelled"):
+                week.append({"day": c["start"][:10], "kind": "class", "course_id": c.get("course_id"), "course": c.get("summary"),
+                             "start": c.get("start"), "end": c.get("end"), "all_day": c.get("all_day", False)})
+    week.sort(key=lambda x: (x["day"], x.get("start") or "~"))
+    return {"day": today, "today": out, "done": [{k: r.get(k) for k in ("course_id", "file_id", "course", "title")} for r in revs["done"]],
+            "next": [{k: r.get(k) for k in ("course_id", "course", "title", "start", "end", "color")} for r in revs.get("next", [])],
+            "week": week}
 
 
 sync.REVISIONS = _revisions_for_phone
@@ -2934,8 +3234,23 @@ async def revisions_today() -> dict:
     return await run_in_threadpool(_revisions_with_times)
 
 
+@app.get("/api/home")
+async def home() -> dict:
+    """Tout ce que l'Accueil affiche, en une seule demande (au lieu de quatre) : il s'ouvre plus vite."""
+    def build() -> dict:
+        from .routes import programme
+        today = date.today()
+        return {"profile": store.get_profile(), "stats": store.stats() | {"next_exam": store.next_exam()},
+                "revisions": _revisions_with_times(), "planned": programme.occurrences(today, today).get(today.isoformat(), [])}
+    data = await run_in_threadpool(build)
+    # Garder le projet en ligne éveillé (Social, synchro du téléphone) : en arrière-plan, sans ralentir l'Accueil
+    threading.Thread(target=online.keep_awake, args=(store,), daemon=True).start()
+    return data | {"progress": await progress()}
+
+
 class RevisionDoneIn(BaseModel):
     score: float | None = None  # 0 à 1 ; rien : le cours a juste été relu
+    rating: str = ""            # exercices faits à côté : « facile », « moyen » ou « difficile »
     extra: bool = False         # révision « avant ton cours » : notée, sans changer le rythme du cours
     day: str = ""               # « Repousser » : le jour choisi (vide : demain)
 
@@ -2947,6 +3262,10 @@ async def revision_done(course_id: str, file_id: str, body: RevisionDoneIn) -> d
     if entry is None:
         raise HTTPException(404, "Ce cours n'existe plus.")
     score = None if body.score is None else max(0.0, min(1.0, body.score))
+    if body.rating:
+        if body.rating not in RATINGS:
+            raise HTTPException(400, "Réponse inconnue.")
+        score = RATINGS[body.rating]
     if body.extra and not spaced.view(entry, date.today())["today"]:
         spaced.ensure(entry, date.today())["pre"] = date.today().isoformat()
     else:
@@ -3001,17 +3320,12 @@ def _revision_session(pick: str, questions: bool) -> dict:
                 continue
             today = date.today()
             entry = next((f for f in course["files"] if f["id"] == fid), {})
-            minutes, source = _minutes_for(course, entry, today.isoformat(), 0)
-            # Une durée choisie : le quiz a la taille qui va avec, en gardant à peu près la moitié du temps pour relire
-            # le cours (30 min : 9 questions et 18 cartes)
-            n_questions = REVISION_QUESTIONS if source == "auto" else max(3, round(minutes * 0.3))
-            n_total = REVISION_SIZE if source == "auto" else max(6, round(minutes * 0.9))
+            # 20 à 25 cartes et questions, selon ce qui est su : la durée choisie sert à relire, pas à allonger le quiz
+            n_questions, n_total = _revision_size(has["cards"], has["questions"], today)
             order = lambda card: (not srs.is_weak(card), not (srs.is_new(card) or srs.is_due(card, today)), random.random())  # noqa: E731
             picked_q = []
             if questions:
-                rank = lambda e: (not (e["stat"] and (e["stat"].get("last") is False or e["stat"]["wrong"] > e["stat"]["right"])),  # noqa: E731
-                                  e["stat"] is not None, random.random())
-                picked_q = [_question_item(e) for e in sorted(has["questions"], key=rank)[:n_questions]]
+                picked_q = [_question_item(e) for e in priority.pick(has["questions"], n_questions)]
             picked_c = [_card_item({"course": course, "card": c}) for c in sorted(has["cards"], key=order)[:max(0, n_total - len(picked_q))]]
             for item in picked_c + picked_q:
                 item["revision"] = f"{course_id}:{fid}"
@@ -3088,6 +3402,29 @@ async def course_rev_minutes(course_id: str, body: MinutesIn) -> dict:
     store._save_course(course)
     _calendar_soon()
     return {"rev_minutes": course.get("rev_minutes") or 0}
+
+
+REV_MODES = ("quiz", "exercices", "relecture")
+RATINGS = {"facile": 1.0, "moyen": 0.75, "difficile": 0.4}  # difficile : sous le seuil, la révision revient demain
+
+
+class RevModeIn(BaseModel):
+    mode: str
+
+
+@app.put("/api/courses/{course_id}/rev-mode")
+async def course_rev_mode(course_id: str, body: RevModeIn) -> dict:
+    """Comment on révise cette matière : par le quiz (par défaut), par des exercices faits à côté (on dit ensuite si
+    c'était facile, moyen ou difficile : cela règle la révision suivante), ou en relisant."""
+    if body.mode not in REV_MODES:
+        raise HTTPException(400, "Façon de réviser inconnue.")
+    course = store.get_course(course_id)
+    if body.mode == "quiz":
+        course.pop("rev_mode", None)
+    else:
+        course["rev_mode"] = body.mode
+    store._save_course(course)
+    return {"rev_mode": course.get("rev_mode") or "quiz"}
 
 
 @app.put("/api/rev-minutes")
@@ -3268,13 +3605,28 @@ def _timed_revisions(data: dict, agenda, courses: list[dict], revs: dict | None 
     info = {(r["course_id"], r["file_id"]): r for r in revs["today"] + revs["upcoming"]}
     days: dict[str, list] = {}
     by_key = {revplan.key_of(i["course_id"], i["file_id"], i["day"], i.get("before", False)): i for i in items}
-    for slot in revplan.place(items, busy, cal["hour"], now):
+    daily = cal.get("enabled") and cal["mode"] == "daily"
+    if daily:  # un bloc par jour : les révisions du jour se suivent, à l'heure du bloc
+        placed, hours, fixed_days = revplan.daily_items(items)
+        slots = revplan.place(placed, busy, cal["hour"], now, hours)
+        first: dict[str, datetime] = {}
+        for slot in slots:
+            day = revplan.parse_key(slot.key)[2]
+            first[day] = min(first.get(day, slot.start), slot.start)
+    else:
+        slots = revplan.place(items, busy, cal["hour"], now)
+    for slot in slots:
         item = by_key[slot.key]
         start, end = slot.start, slot.end
         # L'heure de Calendrier (s'il y est et n'a pas été déplacé dans Pirouette entre-temps) ; la durée, elle,
         # est toujours celle de Pirouette (qui suit déjà ce que tu as étiré dans Calendrier). Sinon, juste après
         # un déplacement ou un étirement, le planning remontrait l'ancienne heure le temps que Calendrier suive.
-        if cal.get("enabled") and not slot.fixed and slot.key in (cal.get("created") or {}):
+        if daily:
+            block = (cal.get("days") or {}).get(item["day"]) or {}
+            if block.get("start") and item["day"] not in fixed_days:
+                start += datetime.fromisoformat(block["start"]) - first[item["day"]]
+                end = start + (slot.end - slot.start)
+        elif cal.get("enabled") and not slot.fixed and slot.key in (cal.get("created") or {}):
             start = datetime.fromisoformat(cal["created"][slot.key])
             end = start + (slot.end - slot.start)
         extra = info.get((item["course_id"], item["file_id"])) or {}
@@ -3284,7 +3636,11 @@ def _timed_revisions(data: dict, agenda, courses: list[dict], revs: dict | None 
             "start": start.isoformat(timespec="minutes"), "end": end.isoformat(timespec="minutes"),
             "state": "today" if item["day"] == today.isoformat() else "later", "before": bool(item.get("before"))})
     for item in revs["done"]:
-        days.setdefault(today.isoformat(), []).append(item | {"state": "done"})
+        # « start » d'une révision faite est la date du cours (pas une heure) : sans heure de début ET de fin, elle
+        # est montrée en haut du jour, pas dans la grille (le planning plantait en cherchant son heure de fin)
+        timed = "T" in str(item.get("start") or "") and "T" in str(item.get("end") or "")
+        days.setdefault(today.isoformat(), []).append(
+            (item if timed else {k: v for k, v in item.items() if k not in ("start", "end")}) | {"state": "done"})
     return days
 
 
@@ -3346,6 +3702,8 @@ def _calendar_state() -> dict:
         state = {}
     state.setdefault("enabled", False)
     state.setdefault("hour", "18:00")
+    # « daily » : un seul bloc « Révisions » par jour dans Calendrier ; « detail » : une révision par cours
+    state.setdefault("mode", "daily")
     return state
 
 
@@ -3491,8 +3849,15 @@ def _calendar_sync(now: datetime | None = None, calendar=None) -> dict:
             def work(cal) -> dict:
                 total = {"postponed": [], "moved": []}
                 for _ in range(3):  # d'abord ce que tu as changé dans Calendrier (reporté, déplacé), puis le reste
-                    slots = revplan.place(_calendar_items(today, now), busy, state["hour"], now)
-                    stats = revplan.sync(cal, slots, state, _calendar_done, now)
+                    items = _calendar_items(today, now)
+                    if state["mode"] == "daily":
+                        placed, hours, fixed_days = revplan.daily_items(items)
+                        by_key = {revplan.key_of(i["course_id"], i["file_id"], i["day"], i.get("before", False)): i for i in items}
+                        slots = revplan.daily(revplan.place(placed, busy, state["hour"], now, hours), by_key, fixed_days)
+                        stats = revplan.sync_daily(cal, slots, state, _calendar_done, now)
+                    else:
+                        slots = revplan.place(items, busy, state["hour"], now)
+                        stats = revplan.sync(cal, slots, state, _calendar_done, now)
                     _follow_resizes(stats["resized"])
                     _follow_retimes(stats["retimed"])
                     if not stats["postponed"] and not stats["moved"]:
@@ -3522,7 +3887,7 @@ def _calendar_view() -> dict:
     from . import apple_calendar
 
     state = _calendar_state()
-    return {"available": apple_calendar.available(), "enabled": state["enabled"], "hour": state["hour"],
+    return {"available": apple_calendar.available(), "enabled": state["enabled"], "hour": state["hour"], "mode": state["mode"],
             "error": state.get("error") or "", "synced_at": state.get("synced_at"), "count": state.get("count", 0),
             "where": state.get("where") or "", "rev_minutes": _general_minutes(),
             "durations": list(DURATIONS)}
@@ -3531,70 +3896,10 @@ def _calendar_view() -> dict:
 class CalendarIn(BaseModel):
     enabled: bool | None = None
     hour: str | None = None  # « HH:MM »
+    mode: str | None = None  # « daily » (un bloc par jour) ou « detail » (une révision par cours)
 
 
-# ---------- État des synchronisations : tout ce que Pirouette garde à jour, et si ça marche ----------
-def _ago_ok(at: str | None, hours: float, now: datetime) -> bool:
-    try:
-        return bool(at) and now - datetime.fromisoformat(str(at).replace("Z", "+00:00")).replace(tzinfo=None) < timedelta(hours=hours)
-    except ValueError:
-        return False
-
-
-def _health(now: datetime | None = None) -> list[dict]:
-    """Une ligne par synchronisation en service : {id, label, state (ok / late / error), detail, at, pref}.
-    « late » : pas de mise à jour depuis longtemps (l'app fermée, le Mac en veille…), sans erreur."""
-    now = now or datetime.now()
-    rows = []
-
-    def row(id_, label, error, at, hours, ok_text, pref):
-        state = "error" if error else ("ok" if _ago_ok(at, hours, now) else "late")
-        rows.append({"id": id_, "label": label, "state": state, "detail": error or ok_text, "at": at, "pref": pref})
-
-    agenda = _agenda().load()
-    if agenda.get("url"):
-        row("agenda", "Emploi du temps", agenda.get("error") or "", agenda.get("fetched_at"), 3,
-            f"{plural_fr(len(agenda.get('events') or []), 'séance')} lues", "agenda")
-    cal = _calendar_state()
-    if cal.get("enabled"):
-        row("calendar", "Calendrier", cal.get("error") or "", cal.get("synced_at"), 3,
-            f"{plural_fr(cal.get('count', 0), 'révision')} dans le calendrier « Pirouette »", "agenda")
-    try:
-        phone = sync.Sync(_online()).status()
-    except Exception:  # noqa: BLE001 — service en ligne absent : pas de ligne
-        phone = {}
-    if phone.get("on"):
-        row("phone", "Téléphone et tablette", phone.get("error") or "", phone.get("last"), 48,
-            "Tes révisions et tes cartes sont sur ton téléphone", "appareils")
-    ms = microsoft.status(store)
-    for course in store.list_courses():
-        full = store.get_course(course["id"])
-        if full.get("watch"):
-            folder = full["watch"].get("path") or ""
-            missing = not Path(folder).is_dir()
-            rows.append({"id": f"watch:{course['id']}", "label": f"Dossier suivi · {course['name']}",
-                         "state": "error" if missing else "ok", "at": None, "pref": f"cours:{course['id']}",
-                         "detail": "Dossier introuvable (déplacé, renommé, ou disque débranché) : choisis-le de nouveau"
-                         if missing else folder.replace(str(Path.home()), "~")})
-        if full.get("cloud"):
-            cloud = full["cloud"]
-            where = "OneNote" if cloud.get("kind") == "onenote" else "OneDrive"
-            rows.append({"id": f"cloud:{course['id']}", "label": f"{where} · {course['name']}",
-                         "state": "ok" if ms.get("connected") else "error", "at": None, "pref": f"cours:{course['id']}",
-                         "detail": cloud.get("name", "") if ms.get("connected")
-                         else "Compte Microsoft déconnecté : reconnecte-le dans Réglages › Agenda et OneDrive"})
-    return rows
-
-
-def plural_fr(n: int, word: str) -> str:
-    return f"{n} {word}{'s' if n > 1 else ''}"
-
-
-@app.get("/api/health")
-async def health() -> dict:
-    rows = await run_in_threadpool(_health)
-    return {"rows": rows, "errors": sum(r["state"] == "error" for r in rows)}
-
+# (Ta mémoire (ce qui est retenu, FSRS) et l'état des synchronisations : dans routes/suivi.py)
 
 @app.get("/api/calendar")
 async def calendar_get() -> dict:
@@ -3651,6 +3956,11 @@ async def calendar_set(body: CalendarIn) -> dict:
         state["hour"] = body.hour
     if body.enabled is not None:
         state["enabled"] = body.enabled
+    if body.mode in ("daily", "detail") and body.mode != state["mode"]:
+        # Ce que Pirouette savait des événements de l'autre façon ne sert plus (sinon : pris pour des suppressions)
+        for k in ("created", "starts", "lens", "skipped", "days", "skipped_days"):
+            state.pop(k, None)
+        state["mode"] = body.mode
     _calendar_save(state)
     if state["enabled"]:
         await run_in_threadpool(_calendar_sync)
@@ -3794,202 +4104,7 @@ async def grade_answers(body: GradeIn) -> dict:
 
 # ---------- Mises à jour de l'app ----------
 
-# ---------- S'échanger des quiz et des flashcards (fichier texte) ----------
-
-def _safe_name(name: str) -> str:
-    return re.sub(r"[\\/:*?\"<>|]+", "-", name).strip(" .-")[:80] or "Pirouette"
-
-
-EXPORT_KINDS = {"quiz", "cards", "course", "folder"}
-
-
-def _export(kind: str, item_id: str) -> tuple[str, str | bytes]:
-    """(nom du fichier, contenu) d'un quiz (`quiz`), des flashcards d'un cours (`cards`), ou d'un paquet .zip avec
-    tous les quiz et flashcards d'un cours (`course`) ou d'un semestre (`folder`)."""
-    if kind in {"course", "folder"}:
-        if kind == "course":
-            owner = store.get_course(item_id)
-            courses = [owner]
-        else:
-            owner = store.get_folder(item_id)
-            courses = [c for c in store.list_courses() if c.get("folder_id") == item_id]
-        pack = _pack_courses(courses)
-        if not any(c["quizzes"] or c["cards"] for c in pack):
-            raise HTTPException(400, "Rien à exporter : pas encore de quiz ni de flashcards.")
-        return f"{_safe_name('Pirouette - ' + owner['name'])}.zip", exchange.build_pack(pack)
-    if kind == "quiz":
-        quiz = store.get_quiz(item_id)
-        course = quiz.get("course_name") or ""
-        return f"{_safe_name('Quiz - ' + (quiz.get('custom_title') or quiz['title']))}.txt", exchange.quiz_to_text(quiz, course)
-    course = store.get_course(item_id)
-    cards = (store.get_doc(item_id, "cards") or {}).get("cards", [])
-    if not cards:
-        raise HTTPException(400, "Ce cours n'a pas encore de flashcards.")
-    return f"{_safe_name('Flashcards - ' + course['name'])}.txt", exchange.cards_to_text(cards, course["name"])
-
-
-@app.get("/api/export/{kind}/{item_id}")
-async def export_file(kind: str, item_id: str) -> Response:
-    """Téléchargement (dans un navigateur)."""
-    if kind not in EXPORT_KINDS:
-        raise HTTPException(404, "Export inconnu.")
-    name, content = _export(kind, item_id)
-    media = "application/zip" if isinstance(content, bytes) else "text/plain; charset=utf-8"
-    return Response(content, media_type=media,
-                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(name)}"})
-
-
-@app.post("/api/export/{kind}/{item_id}")
-async def export_to_downloads(kind: str, item_id: str) -> dict:
-    """App Mac : enregistre le fichier dans Téléchargements et le montre dans le Finder."""
-    if kind not in EXPORT_KINDS:
-        raise HTTPException(404, "Export inconnu.")
-    name, content = _export(kind, item_id)
-    folder = Path.home() / "Downloads"
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / name
-    for n in range(2, 100):
-        if not path.exists():
-            break
-        path = folder / f"{Path(name).stem} ({n}){Path(name).suffix}"
-    if isinstance(content, bytes):
-        path.write_bytes(content)
-    else:
-        path.write_text(content, encoding="utf-8")
-    reveal(path, select=True)
-    return {"path": str(path), "name": path.name}
-
-
-@app.post("/api/courses/{course_id}/import")
-async def import_file(course_id: str, file: UploadFile = File(...)) -> dict:
-    """Un quiz ou des flashcards reçus en .txt (de Pirouette, écrits à la main, d'Anki, de Quizlet…)."""
-    course = store.get_course(course_id)
-    raw = await file.read()
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1")
-    result = _import_text(course, text, file.filename or "Quiz")
-    if result is None:
-        raise HTTPException(400, "Rien de reconnu dans ce fichier : il faut un quiz Pirouette, des questions numérotées "
-                                 "avec leurs propositions, ou des flashcards « recto ; verso » (une par ligne).")
-    if result["kind"] == "quiz" and not result["added"] and not result.get("merged"):
-        raise HTTPException(400, "Aucune question lisible dans ce fichier.")
-    return result
-
-
-def _import_text(course: dict, text: str, filename: str) -> dict | None:
-    """Importe un quiz ou des flashcards (texte) dans un cours ; None si rien n'est reconnu."""
-    course_id = course["id"]
-    found = exchange.parse(text)
-    if found["kind"] == "quiz":
-        if not found["questions"]:
-            return {"kind": "quiz", "added": 0, "skipped": found["skipped"], "merged": False}
-        # Chapitres du fichier retrouvés dans ce cours : le quiz s'y rattache (et rejoint le quiz de ces chapitres).
-        titles = [title for _, title in _units(course, "")]
-        scope = [t for t in titles if any(_same_title(t, [c]) for c in found["chapters"])]
-        quiz = {"title": found["title"] or Path(filename).stem, "questions": found["questions"],
-                "provider": "import", "model": "", "language": "français", "course_id": course_id,
-                "course_name": course["name"], "course_version": course["version"], "sources": [], "scope": scope,
-                "difficulty": "moyen"}
-        key = store.chapter_key(quiz)
-        existing = store.chapter_quiz(key) if key else None
-        if existing is None:  # même titre dans ce cours (quiz sur tout le cours) : on complète plutôt que doubler
-            existing = next((store.get_quiz(q["id"]) for q in store.list_quizzes(course_id)
-                             if exchange.name_key(q.get("custom_title") or q["title"]) == exchange.name_key(quiz["title"])), None)
-        if existing:
-            merged, added = store.add_to_quiz(existing["id"], quiz["questions"])
-            return {"kind": "quiz", "quiz_id": merged["id"], "title": merged["title"], "added": added,
-                    "skipped": found["skipped"] + len(quiz["questions"]) - added, "merged": True}
-        saved = store.save_quiz(quiz)
-        return {"kind": "quiz", "quiz_id": saved["id"], "title": saved["title"], "added": len(saved["questions"]),
-                "skipped": found["skipped"], "merged": False}
-    if found["kind"] == "cards":
-        deck = store.get_doc(course_id, "cards") or {"cards": []}
-        new = normalize_cards([{"cards": found["cards"]}], 1000, deck["cards"])
-        now = datetime.now().isoformat(timespec="seconds")
-        for card in new:
-            card.update(scope=[], created_at=now)
-        deck.update(course_name=course["name"], course_id=course_id, cards=[*deck["cards"], *new])
-        store.save_doc(course_id, "cards", deck)
-        return {"kind": "cards", "added": len(new), "skipped": found["skipped"] + len(found["cards"]) - len(new)}
-    return None
-
-
-# ---------- Paquets : tous les quiz et flashcards d'un cours ou d'un semestre ----------
-
-_PACKS: dict[str, list[dict]] = {}  # paquets lus, en attente de confirmation (jeton → contenu)
-
-
-def _pack_courses(courses: list[dict]) -> list[dict]:
-    folders = {f["id"]: f["name"] for f in store.list_folders()}
-    return [{"name": c["name"], "folder": folders.get(c.get("folder_id"), ""),
-             "quizzes": [store.get_quiz(q["id"]) for q in reversed(store.list_quizzes(c["id"]))],
-             "cards": (store.get_doc(c["id"], "cards") or {}).get("cards", [])} for c in courses]
-
-
-@app.post("/api/pack/preview")
-async def pack_preview(file: UploadFile = File(...)) -> dict:
-    """Lit un paquet et propose, pour chacun de ses cours, le cours de Pirouette où l'importer."""
-    try:
-        courses = exchange.read_pack(await file.read())
-    except (ValueError, KeyError, json.JSONDecodeError) as exc:
-        raise HTTPException(400, str(exc) if isinstance(exc, ValueError) else "Paquet illisible.") from exc
-    if not courses:
-        raise HTTPException(400, "Ce paquet ne contient aucun quiz ni aucune flashcard.")
-    token = os.urandom(8).hex()
-    _PACKS.clear()  # un seul paquet à la fois
-    _PACKS[token] = courses
-    existing = store.list_courses()
-    rows = []
-    for c in courses:
-        match = exchange.best_match(c["name"], existing)
-        cards = exchange.parse(c["cards"]).get("cards", []) if c["cards"] else []
-        rows.append({"name": c["name"], "folder": c["folder"], "quizzes": len(c["quizzes"]), "cards": len(cards),
-                     "match": {"id": match["id"], "name": match["name"]} if match else None})
-    return {"token": token, "courses": rows,
-            "existing": [{"id": c["id"], "name": c["name"]} for c in sorted(existing, key=lambda c: c["name"].lower())]}
-
-
-class PackImportIn(BaseModel):
-    token: str
-    targets: list[str]  # pour chaque cours du paquet : identifiant d'un cours, "new" (le créer) ou "" (l'ignorer)
-
-
-@app.post("/api/pack/import")
-async def pack_import(body: PackImportIn) -> dict:
-    courses = _PACKS.get(body.token)
-    if courses is None:
-        raise HTTPException(400, "Ce paquet n'est plus en attente : choisis-le de nouveau.")
-    folders = {exchange.name_key(f["name"]): f["id"] for f in store.list_folders()}
-    done = {"courses": 0, "created": 0, "quizzes": 0, "questions": 0, "cards": 0}
-    for pack_course, target in zip(courses, body.targets):
-        if not target:
-            continue
-        if target == "new":
-            course = store.create_course(pack_course["name"])
-            folder = pack_course["folder"]
-            if folder:  # rangé dans le semestre du même nom (créé s'il n'existe pas)
-                key = exchange.name_key(folder)
-                if key not in folders:
-                    folders[key] = store.create_folder(folder)["id"]
-                store.move_course(course["id"], folders[key])
-            done["created"] += 1
-        else:
-            course = store.get_course(target)
-        done["courses"] += 1
-        for filename, text in pack_course["quizzes"]:
-            result = _import_text(store.get_course(course["id"]), text, filename)
-            if result and result["kind"] == "quiz" and result["added"]:
-                done["quizzes"] += 0 if result.get("merged") else 1
-                done["questions"] += result["added"]
-        if pack_course["cards"]:
-            result = _import_text(store.get_course(course["id"]), pack_course["cards"], "Flashcards.txt")
-            if result and result["kind"] == "cards":
-                done["cards"] += result["added"]
-    _PACKS.pop(body.token, None)
-    return done
-
+# (S'échanger quiz et flashcards (fichier texte) et paquets (.zip) d'un cours ou d'un semestre : dans routes/echange.py)
 
 # ---------- En ligne : compte, amis, défis (voir app/online.py et docs/supabase.sql) ----------
 
@@ -3997,605 +4112,9 @@ def _online() -> online.Online:
     return online.Online(store)
 
 
-async def _online_call(coro):
-    try:
-        return await coro
-    except online.OnlineError as exc:
-        raise HTTPException(400, str(exc)) from exc
+# (En ligne : compte, amis, défis, copie pour le téléphone, messages et quiz en direct : dans routes/social.py)
 
-
-class OnlineTextIn(BaseModel):
-    text: str
-
-
-class ChallengeIn(BaseModel):
-    quiz_id: str = ""           # un de mes quiz…
-    course_id: str = ""         # …ou tout un cours (les questions de tous ses quiz)
-    size: int = online.CHALLENGE_SIZE
-    time_limit: int | None = None  # chrono pour tout le défi, en secondes
-
-
-class ChallengeScoreIn(BaseModel):
-    score: int
-    total: int
-    seconds: int | None = None
-
-
-@app.get("/api/online")
-async def online_me() -> dict:
-    return await _online_call(_online().me())
-
-
-@app.post("/api/online/start")
-async def online_start(body: OnlineTextIn) -> dict:
-    """Premier pas : un pseudo, et le compte (anonyme) est créé sur cet ordinateur."""
-    return await _online_call(_online().start(body.text))
-
-
-@app.post("/api/online/logout")
-async def online_logout() -> dict:
-    _online().logout()
-    return {"connected": False, "configured": online.configured()}
-
-
-# ---------- iPhone et iPad : la copie en ligne des quiz et des cartes (voir app/sync.py) ----------
-_SYNC_LOCK = asyncio.Lock()
-
-
-class SyncIn(BaseModel):
-    on: bool
-
-
-@app.get("/api/sync")
-async def sync_status() -> dict:
-    session = _online()._session()
-    size = await run_in_threadpool(sync.data_size, store)
-    state = sync.Sync(_online()).status()
-    return {"configured": online.configured(), "connected": bool(session.get("user_id")), "on": bool(state.get("on")),
-            "last": state.get("last"), "error": state.get("error") or "", "size": size, "web": sync.WEB_URL}
-
-
-@app.post("/api/sync")
-async def sync_switch(body: SyncIn) -> dict:
-    sync.Sync(_online())._save(on=body.on)
-    if body.on:
-        await sync_now()
-    return await sync_status()
-
-
-@app.post("/api/sync/now")
-async def sync_now() -> dict:
-    """Lancé par l'app au démarrage, toutes les quelques minutes et après une séance (si la synchro est activée)."""
-    syncer = sync.Sync(_online())
-    if not syncer.status().get("on") or not online.configured():
-        return {"skipped": True}
-    if _SYNC_LOCK.locked():
-        return {"skipped": True, "busy": True}
-    async with _SYNC_LOCK:
-        return await _online_call(syncer.run())
-
-
-@app.post("/api/sync/pair")
-async def sync_pair() -> dict:
-    syncer = sync.Sync(_online())
-    result = await _online_call(syncer.pair())
-    if not syncer.status().get("on"):
-        syncer._save(on=True)
-    await sync_now()
-    return result
-
-
-@app.get("/api/sync/devices")
-async def sync_devices() -> list[dict]:
-    return await _online_call(sync.Sync(_online()).devices())
-
-
-@app.delete("/api/sync/devices/{device}")
-async def sync_forget_device(device: str) -> dict:
-    await _online_call(sync.Sync(_online()).remove_device(device))
-    return {"ok": True}
-
-
-@app.put("/api/online/pseudo")
-async def online_pseudo(body: OnlineTextIn) -> dict:
-    return await _online_call(_online().set_pseudo(body.text))
-
-
-@app.post("/api/online/google")
-async def online_google(request: Request) -> dict:
-    """Ouvre la page de connexion Google dans le navigateur ; Supabase renverra vers le retour ci-dessous."""
-    callback = str(request.base_url).rstrip("/") + "/api/online/google/callback"
-    url = await _online_call(_online().google_url(callback))
-    opened = False
-    if os.getenv("PIROUETTE_DESKTOP") == "1":
-        import webbrowser
-
-        opened = webbrowser.open(url)
-    return {"url": url, "opened": opened}
-
-
-@app.get("/api/online/google/callback")
-async def online_google_callback(code: str = "", error_description: str = "", error: str = "") -> HTMLResponse:
-    """Retour de Google (dans le navigateur) : on termine la connexion et on invite à revenir dans Pirouette."""
-    if code:
-        try:
-            me = await _online().google_finish(code)
-            title, text = "C'est bon !", ("Tu es connecté avec Google" + (f" ({me['email']})" if me.get("email") else "")
-                                           + ". Tu peux fermer cet onglet et revenir dans Pirouette.")
-        except online.OnlineError as exc:
-            title, text = "Connexion impossible", str(exc)
-        except Exception as exc:  # imprévu : on montre le détail (à envoyer pour qu'on corrige)
-            title = "Connexion impossible"
-            text = f"Erreur inattendue de Pirouette : {type(exc).__name__}: {exc}"
-    else:
-        title = "Connexion impossible"
-        text = ("Google n'a pas autorisé la connexion" + (f" ({error_description or error})" if error_description or error else "")
-                + ". Si tu n'es pas dans la liste des testeurs de l'app, demande à être ajouté.")
-    page = f"""<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Pirouette</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>body{{font-family:-apple-system,system-ui,sans-serif;background:#FAF8F3;color:#2b211c;display:grid;place-items:center;
-min-height:100vh;margin:0}}main{{max-width:420px;padding:32px;text-align:center}}h1{{color:#B4532A}}</style></head>
-<body><main><h1>{html_escape(title)}</h1><p>{html_escape(text)}</p></main></body></html>"""
-    return HTMLResponse(page)
-
-
-@app.get("/api/online/friends")
-async def online_friends() -> dict:
-    return await _online_call(_online().friends())
-
-
-@app.post("/api/online/friends")
-async def online_add_friend(body: OnlineTextIn) -> dict:
-    return await _online_call(_online().add_friend(body.text))
-
-
-@app.post("/api/online/friends/{friend_id}/accept")
-async def online_accept(friend_id: str) -> dict:
-    await _online_call(_online().accept(friend_id))
-    return {"ok": True}
-
-
-@app.delete("/api/online/friends/{friend_id}")
-async def online_remove_friend(friend_id: str) -> dict:
-    await _online_call(_online().remove_friend(friend_id))
-    return {"ok": True}
-
-
-@app.get("/api/online/challenges")
-async def online_challenges() -> list[dict]:
-    return await _online_call(_online().challenges())
-
-
-@app.post("/api/online/challenges")
-async def online_new_challenge(body: ChallengeIn) -> dict:
-    if body.course_id:
-        course = store.get_course(body.course_id)
-        questions = [q for summary in store.list_quizzes(body.course_id)
-                     for q in store.get_quiz(summary["id"]).get("questions", [])]
-        source = {"title": course["name"], "course_name": course["name"], "questions": questions}
-    else:
-        source = store.get_quiz(body.quiz_id)
-    return await _online_call(_online().create_challenge(source, body.size, body.time_limit))
-
-
-@app.get("/api/online/challenges/{challenge_id}")
-async def online_challenge(challenge_id: str) -> dict:
-    return await _online_call(_online().challenge(challenge_id))
-
-
-@app.post("/api/online/challenges/{challenge_id}/score")
-async def online_score(challenge_id: str, body: ChallengeScoreIn) -> dict:
-    await _online_call(_online().submit(challenge_id, body.score, body.total, body.seconds))
-    return {"ok": True}
-
-
-# ---------- Messages entre amis : conversations, groupes, quiz et flashcards envoyés ----------
-
-class RoomIn(BaseModel):
-    friend_id: str = ""            # conversation à deux…
-    name: str = ""                 # …ou groupe : son nom et ses membres
-    members: list[str] = []
-
-
-class RoomEditIn(BaseModel):
-    name: str | None = None
-    pinned: str | None = None
-    unpin: bool = False
-    add: list[str] = []
-
-
-class MessageIn(BaseModel):
-    text: str = ""
-    kind: str = "text"             # text, quiz, cards, course, challenge, result, live (quiz en direct)
-    quiz_id: str = ""
-    course_id: str = ""
-    file_id: str = ""              # flashcards / cours : seulement ce fichier de la matière
-    size: int = online.CHALLENGE_SIZE
-    time_limit: int | None = None
-    score: int = 0                 # résultat d'un quiz reçu
-    total: int = 0
-    seconds: int | None = None
-    title: str = ""
-
-
-class ImportIn(BaseModel):
-    course_id: str = ""            # un de mes cours…
-    new_course: str = ""           # …ou un nouveau cours, de ce nom
-    # Les différences avec ce que j'ai déjà (voir /compare) : par repère (« c:… » carte, « q:… » question),
-    # « mine » (garder le mien, par défaut), « theirs » (prendre le sien à la place) ou « both » (garder les deux)
-    choices: dict[str, str] = {}
-
-
-def _norm(text) -> str:
-    """Pour comparer deux textes : sans majuscules, accents, ponctuation ni espaces en trop."""
-    import unicodedata
-    text = unicodedata.normalize("NFD", str(text or "").lower())
-    text = "".join(ch for ch in text if unicodedata.category(ch) != "Mn")
-    return " ".join("".join(ch if ch.isalnum() else " " for ch in text).split())
-
-
-def _received(message: dict) -> tuple[list[dict], list[dict]]:
-    """Les quiz et les cartes d'un message reçu."""
-    payload = message.get("payload") or {}
-    if message.get("kind") not in ("quiz", "cards", "course") or not payload:
-        raise HTTPException(400, "Rien à ajouter dans ce message.")
-    quizzes = [payload] if message["kind"] == "quiz" else payload.get("quizzes") or []
-    return quizzes, payload.get("cards") or []
-
-
-def _compare(course_id: str, quizzes: list[dict], cards: list[dict]) -> dict:
-    """Ce qui est nouveau, déjà là à l'identique, ou déjà là mais différent (même question, autre réponse)."""
-    mine_cards = {_norm(c.get("front")): c for c in (store.get_doc(course_id, "cards") or {}).get("cards", [])} if course_id else {}
-    mine_questions = {}
-    if course_id:
-        for summary in store.list_quizzes(course_id):
-            quiz = store.get_quiz(summary["id"])
-            for index, q in enumerate(quiz.get("questions", [])):
-                mine_questions.setdefault(_norm(q.get("question")), (quiz, index, q))
-    result = {"new_cards": 0, "same_cards": 0, "new_questions": 0, "same_questions": 0, "conflicts": []}
-    for i, card in enumerate(cards):
-        mine = mine_cards.get(_norm(card.get("front")))
-        if not _norm(card.get("front")):
-            continue
-        if not mine:
-            result["new_cards"] += 1
-        elif _norm(mine.get("back")) == _norm(card.get("back")):
-            result["same_cards"] += 1
-        else:
-            result["conflicts"].append({"ref": f"c:{i}", "kind": "card", "front": mine.get("front"),
-                                        "mine": mine.get("back", ""), "theirs": card.get("back", "")})
-    for qi, quiz in enumerate(quizzes):
-        for i, q in enumerate(quiz.get("questions") or []):
-            key = _norm(q.get("question"))
-            if not key:
-                continue
-            found = mine_questions.get(key)
-            if not found:
-                result["new_questions"] += 1
-            elif _norm(found[2].get("answer")) == _norm(q.get("answer")):
-                result["same_questions"] += 1
-            else:
-                result["conflicts"].append({"ref": f"q:{qi}:{i}", "kind": "question", "front": found[2].get("question"),
-                                            "mine": found[2].get("answer", ""), "theirs": q.get("answer", ""),
-                                            "quiz": found[0].get("title", "")})
-    return result
-
-
-_SHARED_QUESTION = ("type", "kind", "question", "choices", "answer", "explanation", "source", "key_terms")
-_SHARED_CARD = ("front", "back", "source", "scope")
-
-
-def _shared_quiz(quiz: dict) -> dict:
-    return {"title": quiz.get("title") or "Quiz", "course_name": quiz.get("course_name") or "",
-            "scope": quiz.get("scope") or [],
-            "questions": [{k: q.get(k) for k in _SHARED_QUESTION if q.get(k) is not None} for q in quiz.get("questions", [])]}
-
-
-def _shared_cards(course: dict, file_id: str = "") -> list[dict]:
-    cards = (store.get_doc(course["id"], "cards") or {}).get("cards", [])
-    if file_id:
-        cards = [c for c in cards if _file_of(course, c) == file_id]
-    return [{k: c.get(k) for k in _SHARED_CARD if c.get(k)} for c in cards]
-
-
-def _shared_label(course: dict, file_id: str) -> str:
-    f = next((x for x in course["files"] if x["id"] == file_id), None) if file_id else None
-    return (f.get("title") or Path(f["name"]).stem) if f else course["name"]
-
-
-@app.get("/api/online/rooms")
-async def online_rooms() -> list[dict]:
-    return await _online_call(_online().rooms())
-
-
-@app.get("/api/online/unread")
-async def online_unread() -> dict:
-    if not online.configured():
-        return {"unread": 0}
-    return {"unread": await _online().unread()}
-
-
-@app.post("/api/online/rooms")
-async def online_new_room(body: RoomIn) -> dict:
-    if body.friend_id:
-        return await _online_call(_online().direct(body.friend_id))
-    return await _online_call(_online().group(body.name, body.members))
-
-
-@app.put("/api/online/rooms/{room_id}")
-async def online_edit_room(room_id: str, body: RoomEditIn) -> dict:
-    client = _online()
-    await _online_call(client.update_room(room_id, body.name, body.pinned, body.unpin))
-    if body.add:
-        await _online_call(client.add_members(room_id, body.add))
-    return {"ok": True}
-
-
-@app.delete("/api/online/rooms/{room_id}")
-async def online_leave_room(room_id: str) -> dict:
-    await _online_call(_online().leave(room_id))
-    return {"ok": True}
-
-
-@app.get("/api/online/rooms/{room_id}/messages")
-async def online_messages(room_id: str, after: str = "") -> dict:
-    return await _online_call(_online().messages(room_id, after))
-
-
-@app.post("/api/online/rooms/{room_id}/messages")
-async def online_send(room_id: str, body: MessageIn) -> dict:
-    """Un message : du texte, ou un de mes quiz, mes flashcards, tout un cours, un défi, un résultat."""
-    client = _online()
-    if body.kind == "text":
-        return await _online_call(client.send(room_id, body.text))
-    if body.kind == "quiz":
-        quiz = _shared_quiz(store.get_quiz(body.quiz_id))
-        if not quiz["questions"]:
-            raise HTTPException(400, "Ce quiz n'a pas de questions.")
-        return await _online_call(client.send(room_id, body.text, "quiz", quiz["title"],
-                                              {"count": len(quiz["questions"]), "course": quiz["course_name"]}, quiz))
-    if body.kind in ("cards", "course"):
-        course = store.get_course(body.course_id)
-        label = _shared_label(course, body.file_id)
-        cards = _shared_cards(course, body.file_id)
-        quizzes = []
-        if body.kind == "course":
-            quizzes = [_shared_quiz(store.get_quiz(q["id"])) for q in store.list_quizzes(body.course_id)
-                       if not body.file_id or _file_of(course, q) == body.file_id]
-        if not cards and not quizzes:
-            raise HTTPException(400, "Rien à envoyer : ce cours n'a pas encore de flashcards ni de quiz.")
-        meta = {"cards": len(cards), "quizzes": len(quizzes), "questions": sum(len(q["questions"]) for q in quizzes),
-                "course": course["name"]}
-        return await _online_call(client.send(room_id, body.text, body.kind, label, meta,
-                                              {"course_name": label, "cards": cards, "quizzes": quizzes}))
-    if body.kind == "challenge":
-        if body.course_id:
-            course = store.get_course(body.course_id)
-            source = {"title": course["name"], "course_name": course["name"],
-                      "questions": [q for summary in store.list_quizzes(body.course_id)
-                                    for q in store.get_quiz(summary["id"]).get("questions", [])]}
-        else:
-            source = store.get_quiz(body.quiz_id)
-        challenge = await _online_call(client.create_challenge(source, body.size, body.time_limit))
-        meta = {"challenge_id": challenge.get("id"), "count": len(challenge.get("questions") or []),
-                "time_limit": challenge.get("time_limit"), "course": source.get("course_name") or ""}
-        return await _online_call(client.send(room_id, body.text, "challenge", challenge.get("title") or "Défi", meta))
-    if body.kind == "live":
-        if body.course_id:
-            course = store.get_course(body.course_id)
-            source = {"title": course["name"], "questions": [q for summary in store.list_quizzes(body.course_id)
-                                                             for q in store.get_quiz(summary["id"]).get("questions", [])]}
-        else:
-            source = store.get_quiz(body.quiz_id)
-        game = await _online_call(client.create_live(room_id, source, body.size))
-        meta = {"game_id": game.get("id"), "count": len(game.get("questions") or [])}
-        return await _online_call(client.send(room_id, body.text, "live", game.get("title") or "Quiz en direct", meta))
-    if body.kind == "result":
-        meta = {"score": body.score, "total": body.total, "seconds": body.seconds}
-        return await _online_call(client.send(room_id, "", "result", body.title, meta))
-    raise HTTPException(400, "Type de message inconnu.")
-
-
-class LiveAnswerIn(BaseModel):
-    q: int
-    choice: str
-    ms: int = 0
-
-
-class LiveAdvanceIn(BaseModel):
-    state: str
-    current: int = 0
-
-
-@app.get("/api/online/live/{game_id}")
-async def online_live(game_id: str) -> dict:
-    """Où en est un quiz en direct : la question, les joueurs, les points."""
-    return await _online_call(_online().live(game_id))
-
-
-@app.post("/api/online/live/{game_id}/join")
-async def online_live_join(game_id: str) -> dict:
-    await _online_call(_online().join_live(game_id))
-    return {"ok": True}
-
-
-@app.post("/api/online/live/{game_id}/answer")
-async def online_live_answer(game_id: str, body: LiveAnswerIn) -> dict:
-    return await _online_call(_online().answer_live(game_id, body.q, body.choice, body.ms))
-
-
-@app.post("/api/online/live/{game_id}/advance")
-async def online_live_advance(game_id: str, body: LiveAdvanceIn) -> dict:
-    await _online_call(_online().advance_live(game_id, body.state, body.current))
-    return {"ok": True}
-
-
-@app.put("/api/online/messages/{message_id}")
-async def online_edit_message(message_id: str, body: OnlineTextIn) -> dict:
-    await _online_call(_online().edit_message(message_id, body.text))
-    return {"ok": True}
-
-
-@app.delete("/api/online/messages/{message_id}")
-async def online_delete_message(message_id: str) -> dict:
-    await _online_call(_online().delete_message(message_id))
-    return {"ok": True}
-
-
-@app.get("/api/online/messages/{message_id}")
-async def online_message(message_id: str) -> dict:
-    """Le contenu d'un quiz, de flashcards ou d'un cours reçus (pour faire le quiz ou l'ajouter à ses cours)."""
-    return await _online_call(_online().payload(message_id))
-
-
-@app.post("/api/online/messages/{message_id}/compare")
-async def online_compare(message_id: str, body: ImportIn) -> dict:
-    """Avant d'ajouter : ce qui est nouveau, déjà là, ou différent de ce que j'ai (pour choisir, ou signaler)."""
-    message = await _online_call(_online().payload(message_id))
-    quizzes, cards = _received(message)
-    return _compare(body.course_id, quizzes, cards)
-
-
-@app.post("/api/online/messages/{message_id}/import")
-async def online_import(message_id: str, body: ImportIn) -> dict:
-    """Ajoute à mes cours un quiz, des flashcards ou un cours reçus : seulement ce qui est nouveau ; pour ce qui
-    diffère de ce que j'ai déjà, selon `choices` (garder le mien par défaut, prendre le sien, ou garder les deux)."""
-    message = await _online_call(_online().payload(message_id))
-    payload = message.get("payload") or {}
-    quizzes, cards = _received(message)
-    if body.course_id:
-        course = store.get_course(body.course_id)
-    else:
-        course = store.create_course(" ".join(body.new_course.split())[:120] or payload.get("course_name") or message.get("title") or "Cours reçu")
-    choice = lambda ref: body.choices.get(ref, "mine")  # noqa: E731
-    # Mes questions et mes cartes, pour ne rien ajouter deux fois et appliquer les choix
-    mine_questions = {}
-    for summary in store.list_quizzes(course["id"]):
-        quiz = store.get_quiz(summary["id"])
-        for index, q in enumerate(quiz.get("questions", [])):
-            mine_questions.setdefault(_norm(q.get("question")), (quiz["id"], index))
-    added_q = replaced = 0
-    for qi, quiz in enumerate(quizzes):
-        questions = []
-        for i, q in enumerate(quiz.get("questions") or []):
-            key = _norm(q.get("question"))
-            if not key:
-                continue
-            found = mine_questions.get(key)
-            if found and choice(f"q:{qi}:{i}") == "theirs":
-                mine = store.get_quiz(found[0])
-                old = mine["questions"][found[1]]
-                if _norm(old.get("answer")) != _norm(q.get("answer")):
-                    mine["questions"][found[1]] = {**old, **{k: q[k] for k in ("answer", "choices", "explanation") if k in q}}
-                    store.save_quiz(mine)
-                    replaced += 1
-                continue
-            if found and choice(f"q:{qi}:{i}") != "both":
-                continue  # déjà là (à l'identique, ou je garde la mienne)
-            mine_questions.setdefault(key, None)
-            questions.append(q)
-        if not questions:
-            continue
-        store.save_quiz({"course_id": course["id"], "course_name": course["name"], "course_version": course["version"],
-                         "title": str(quiz.get("title") or "Quiz reçu")[:120], "custom_title": True,
-                         "scope": quiz.get("scope") or [], "sources": [], "provider": "partage", "difficulty": "moyen",
-                         "questions": questions})
-        added_q += len(questions)
-    added_c = 0
-    if cards:
-        deck = store.get_doc(course["id"], "cards") or {"course_id": course["id"], "course_name": course["name"], "cards": []}
-        known = {_norm(c.get("front")): c for c in deck["cards"]}
-        for i, card in enumerate(cards):
-            front = str(card.get("front", "")).strip()
-            key = _norm(front)
-            if not key:
-                continue
-            mine = known.get(key)
-            if mine is not None:
-                how = choice(f"c:{i}")
-                if how == "theirs" and _norm(mine.get("back")) != _norm(card.get("back")):
-                    mine["back"] = str(card.get("back", ""))  # le suivi de révision de la carte est gardé
-                    replaced += 1
-                if how != "both":
-                    continue
-            known[key] = card
-            deck["cards"].append({"id": uuid.uuid4().hex[:8], "front": front, "back": str(card.get("back", "")),
-                                  "source": card.get("source", ""), "scope": card.get("scope") or [], "status": "new",
-                                  "reviews": 0, "last_reviewed": None, "created_at": datetime.now().isoformat(timespec="seconds")})
-            added_c += 1
-        store.save_doc(course["id"], "cards", deck)
-    return {"course_id": course["id"], "course_name": course["name"], "questions": added_q, "cards": added_c,
-            "replaced": replaced}
-
-
-class NotifyIn(BaseModel):
-    title: str = "Pirouette"
-    text: str
-
-
-@app.post("/api/notify")
-async def system_notify(body: NotifyIn) -> dict:
-    """Une notification de l'ordinateur (un message, une invitation reçus quand Pirouette est en arrière-plan)."""
-    if os.getenv("PIROUETTE_DESKTOP") != "1":
-        return {"shown": False}  # dans un navigateur : la page s'en charge elle-même
-    shown = await asyncio.to_thread(reminder.notify, body.text[:240], body.title[:80] or "Pirouette")
-    return {"shown": shown}
-
-
-@app.post("/api/quit")
-async def quit_app(reopen: bool = False) -> dict:
-    """Arrête l'app Mac (après une mise à jour). Réponse d'abord, puis arrêt net un instant plus tard : les données
-    sont déjà sur le disque, et rien ne peut plus bloquer la fermeture."""
-    if os.getenv("PIROUETTE_DESKTOP") != "1":
-        raise HTTPException(400, "Seulement dans l'app Mac.")
-    if reopen:
-        updater.ask_reopen()
-    threading.Timer(0.4, lambda: os._exit(0)).start()
-    return {"quitting": True}
-
-
-@app.get("/api/update")
-async def update_check() -> dict:
-    return await updater.check() | {"desktop": os.getenv("PIROUETTE_DESKTOP") == "1"}
-
-
-class InstallIn(BaseModel):
-    url: str
-
-
-@app.post("/api/update/install")
-async def update_install(body: InstallIn) -> StreamingResponse:
-    """Télécharge et prépare la nouvelle version ; elle remplacera l'ancienne quand Pirouette sera quittée."""
-    if not body.url.startswith("https://github.com/") and not body.url.startswith("https://objects.githubusercontent.com/"):
-        raise HTTPException(400, "Adresse de mise à jour inattendue.")
-
-    async def events():
-        queue: asyncio.Queue = asyncio.Queue()
-
-        async def on_progress(event: dict) -> None:
-            await queue.put(event)
-
-        async def run() -> None:
-            try:
-                await updater.install(body.url, on_progress)
-                await queue.put({"type": "done"})
-            except Exception as exc:  # téléchargement coupé, disque plein, droits…
-                await queue.put({"type": "error", "message": f"La mise à jour n'a pas pu se faire : {exc}"})
-
-        task = asyncio.create_task(run())
-        try:
-            while True:
-                event = await queue.get()
-                yield json.dumps(event, ensure_ascii=False) + "\n"
-                if event["type"] in {"done", "error"}:
-                    break
-            await task
-        finally:
-            if not task.done():  # « Annuler » (la page a coupé la connexion) : on arrête la création, rien n'est gardé
-                task.cancel()
-
-    return StreamingResponse(events(), media_type="application/x-ndjson")
-
+# (Quitter l'app et mises à jour (versions publiques et bêta) : dans routes/maj.py)
 
 # ---------- Explique-moi ----------
 
@@ -4787,3 +4306,11 @@ async def general_feedback(kind: str = Form("idee"), message: str = Form(""), pa
             except OSError:
                 pass
     return result | {"attached": False, "files": len(saved)}
+
+
+# ---------- Les routes rangées par domaine (app/routes/) ----------
+# Importées à la fin : elles lisent le stockage et les fonctions partagées de ce fichier (« m.… ») au moment de l'appel.
+from .routes import echange, maj, preparer, programme, social, suivi  # noqa: E402
+
+for _routes in (echange, maj, preparer, programme, social, suivi):
+    app.include_router(_routes.router)

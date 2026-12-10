@@ -125,7 +125,7 @@ def main(binary: str) -> None:
             base = info["url"].rstrip("/")
             assert info["data_dir"] == data_dir, info
 
-            for path in ("/", "/static/app.js", "/static/style.css", "/static/brand/pirouette.svg",
+            for path in ("/", "/static/js/01-socle.js", "/static/js/14-social.js", "/static/style.css", "/static/brand/pirouette.svg",
                          "/manifest.webmanifest", "/api/config", "/api/settings"):
                 status, _ = request(base + path)
                 assert status == 200, (path, status)

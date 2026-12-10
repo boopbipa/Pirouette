@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pirouette</title>
   <meta name="description" content="Tes cours deviennent des quiz et des flashcards.">
-  <meta name="theme-color" content="#FAF8F3">
+  <meta name="theme-color" content="#FAF9F7">
   <meta name="apple-mobile-web-app-title" content="Pirouette">
   <link rel="icon" href="/brand/icon.svg" type="image/svg+xml" id="favicon">
   <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
@@ -18,7 +18,7 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs><linearGradient id="pbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--logo-top, #D36C38)"/><stop offset="1" style="stop-color:var(--logo-bottom, #AE4A22)"/></linearGradient><linearGradient id="phl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".18"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient><clipPath id="pcl"><rect width="100" height="100" rx="22.5"/></clipPath></defs>
     <!-- L'icône de l'app : le chat qui fait la sieste -->
-    <symbol id="app-icon" viewBox="0 0 100 100"><g clip-path="url(#pcl)"><rect width="100" height="100" fill="url(#pbg)"/><g transform="translate(-62 -16) scale(1.62)"><path d="M14 78 Q14 46 40 40 L44 26 Q45 23.5 47 25.5 L54 33 Q60 32 66 33.5 L74 26 Q76 24 77 26.5 L79 40 Q90 50 90 66 Q90 78 80 78 Z" fill="#FFF6EE"/><path d="M56 55 q4.0 4.0 8 0" fill="none" style="stroke:var(--logo-eye, #B9532A)" stroke-width="3" stroke-linecap="round"/><path d="M70 55 q4.0 4.0 8 0" fill="none" style="stroke:var(--logo-eye, #B9532A)" stroke-width="3" stroke-linecap="round"/><path d="M64.8 60 Q67 59.2 69.2 60 Q69 61.9 67 62.7 Q65 61.9 64.8 60 Z" fill="#E9A48C"/></g><rect width="100" height="100" fill="url(#phl)"/></g></symbol>
+    <symbol id="app-icon" viewBox="0 0 100 100"><rect width="100" height="100" rx="24" style="fill:var(--logo-top, #B4532A)"/><g transform="translate(14 17) scale(.72)"><path d="M17 47 C15 36 15 22 18.5 11.5 C19.5 10 21 10 22.5 11 C29 15.5 36 21 41.5 26.5 C47 25.2 53 25.2 58.5 26.5 C64 21 71 15.5 77.5 11 C79 10 80.5 10 81.5 11.5 C85 22 85 36 83 47 C87 55 87.5 63 84 71 C78 83 65 89 50 89 C35 89 22 83 16 71 C12.5 63 13 55 17 47 Z" style="fill:var(--logo-cat, #FFF8F1)"/><path d="M32 59 q6.5 6 13 0" fill="none" style="stroke:var(--logo-eye, #B4532A)" stroke-width="5" stroke-linecap="round"/><path d="M55 59 q6.5 6 13 0" fill="none" style="stroke:var(--logo-eye, #B4532A)" stroke-width="5" stroke-linecap="round"/></g></symbol>
     <symbol id="logo" viewBox="0 0 100 100"><path fill="currentColor" d="M17 47 C15 36 15 22 18.5 11.5 C19.5 10 21 10 22.5 11 C29 15.5 36 21 41.5 26.5 C47 25.2 53 25.2 58.5 26.5 C64 21 71 15.5 77.5 11 C79 10 80.5 10 81.5 11.5 C85 22 85 36 83 47 C87 55 87.5 63 84 71 C78 83 65 89 50 89 C35 89 22 83 16 71 C12.5 63 13 55 17 47 Z"/></symbol>
     <symbol id="chat-cat" viewBox="0 0 100 100"><path fill="currentColor" d="M50 10 A38 38 0 1 1 30.5 80.6 L15 88 C13 89 11.6 87.7 12.5 85.7 L18.5 72.5 A38 38 0 0 1 50 10 Z"/></symbol>
   </svg>
@@ -30,9 +30,9 @@
       <a href="#/planning" data-nav="planning">Planning</a>
       <a href="#/defis" data-nav="defis" hidden>Social<span class="nav-badge" id="social-badge" hidden></span></a>
       <a href="#/reglages" data-nav="reglages">Réglages</a>
-      <button type="button" class="nav-feedback" id="feedback-btn" title="Une idée, un bug ? Écris-moi">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>Feedback</button>
     </nav>
+    <button type="button" class="nav-feedback" id="feedback-btn" title="Une idée, un bug ? Écris-moi" aria-label="Envoyer un retour : une idée, un bug">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 4v-4A1.5 1.5 0 0 1 4 14.5z"/><path d="M12 7.3v3.6"/><path d="M12 13.4h.01" stroke-width="2.4"/></svg></button>
   </header>
 
   <!-- La page défile dans ce cadre, sous la barre du haut (fixe) : le rebond de fin de page ne la fait pas bouger -->
@@ -71,6 +71,8 @@
           <button class="ghost small" type="submit">OK</button>
           <button class="link-button" type="button" id="name-skip">Plus tard</button>
         </form>
+      <!-- Des cours sans quiz ni flashcards (plusieurs matières, OneNote…) : une seule demande pour tout préparer -->
+      <div class="prepare-all" id="prepare-all" hidden></div>
       <div class="after-class" id="after-class"></div>
       <!-- La file des révisions du jour : la prochaine en grand (le seul « Commencer »), le reste dessous -->
       <div class="queue" id="rev-queue"></div>
@@ -84,6 +86,7 @@
         <h1>Ta semaine</h1>
         <div class="wk-nav">
           <button class="ghost small" type="button" id="wk-prev" aria-label="Semaine précédente">‹</button>
+          <button class="ghost small" type="button" id="wk-plan">+ Programmer</button>
           <button class="ghost small" type="button" id="wk-today">Aujourd'hui</button>
           <button class="ghost small" type="button" id="wk-next" aria-label="Semaine suivante">›</button>
         </div>
@@ -272,9 +275,9 @@
 
       <div id="scope-main" data-mode="jour">
         <!-- En haut, la révision du jour (le mélange conseillé) ; dessous, trois accès distincts : flashcards, quiz, partiel -->
-        <div class="today-hero go-banner" id="today-hero" data-mode="jour" data-scope-mode="jour" role="button" tabindex="0" aria-label="Commencer la révision du jour">
+        <div class="today-hero go-banner" id="today-hero" data-mode="jour" data-scope-mode="jour" role="button" tabindex="0" aria-label="Lancer le quiz rapide">
           <span class="mastery-ring hero-ring" id="hero-ring" hidden><span></span></span>
-          <div class="today-hero-text"><h2>Révision du jour</h2><p id="hero-summary"></p></div>
+          <div class="today-hero-text"><h2>Quiz rapide</h2><p id="hero-summary"></p></div>
           <span class="hero-actions">
             <button class="primary go-btn" type="button" id="hero-start">Commencer</button>
           </span>
@@ -289,42 +292,9 @@
           <button type="button" role="tab" data-scope-mode="quiz"><span class="mode-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6M12 17h.01"/></svg></span><span><strong>Quiz</strong><small id="mode-quiz-note"></small></span></button>
           <button type="button" role="tab" data-scope-mode="partiel"><span class="mode-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M9 14l2 2 4-4"/></svg></span><span><strong>Partiel blanc</strong><small>noté sur 20</small></span></button>
         </div>
-        <!-- Plan de révision (semestre, ou cours sans semestre) -->
-        <div class="card plan-card" id="plan-card" data-mode="jour" hidden>
-          <div id="plan-setup" hidden>
-            <h2>Ton plan de révision</h2>
-            <p class="muted">Pirouette te rappelle chaque séance.</p>
-            <div class="plan-form">
-              <span>Une séance</span>
-              <select id="plan-every" class="chip" aria-label="Rythme des séances">
-                <option value="1">tous les jours</option><option value="2" selected>tous les 2 jours</option>
-                <option value="3">tous les 3 jours</option><option value="7">chaque semaine</option>
-              </select>
-              <span>de</span>
-              <select id="plan-minutes" class="chip" aria-label="Durée d'une séance">
-                <option value="15" selected>15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option>
-              </select>
-            </div>
-            <div class="actions">
-              <button class="primary" type="button" id="plan-save">Lancer mon plan</button>
-              <button class="ghost" type="button" id="plan-cancel" hidden>Annuler</button>
-            </div>
-          </div>
-          <div id="plan-view" hidden>
-            <div class="plan-head">
-              <h2>Ton plan</h2>
-              <span class="muted" id="plan-rhythm"></span>
-              <button class="link-button" type="button" id="plan-edit">Modifier</button>
-            </div>
-            <p class="plan-next" id="plan-next"></p>
-            <p class="muted" id="plan-regular"></p>
-            <button class="primary" type="button" id="plan-start">Commencer la séance</button>
-          </div>
-        </div>
-
         <!-- Cours rangé dans un semestre : le plan se règle sur le semestre -->
         <div class="card revise-card" id="today-card" data-mode="jour" hidden>
-          <h2>Révision du jour</h2>
+          <h2>Quiz rapide</h2>
           <p class="revise-count" id="today-summary"></p>
           <p class="muted small-text" id="today-note"></p>
           <button class="primary" id="start-today">Commencer</button>
@@ -364,6 +334,53 @@
       </div>
 
       <div id="scope-suivi" hidden>
+        <!-- Ta mémoire : ce qui est encore retenu (FSRS), par matière, ce qui va s'effacer, la prévision pour les partiels -->
+        <div class="card memory-card" id="memory-card" hidden>
+          <div class="mem-top">
+            <span class="mastery-ring mem-ring" id="mem-ring"><span></span></span>
+            <div><h2 id="mem-title"></h2><p class="muted" id="mem-sub"></p></div>
+            <div class="mem-exam" id="mem-exam" hidden></div>
+          </div>
+          <div class="mem-rows" id="mem-rows"></div>
+          <div class="mem-curve" id="mem-curve" hidden></div>
+          <div class="mem-fading" id="mem-fading" hidden>
+            <div><strong id="mem-fading-title"></strong><small class="muted">Les cartes que tu risques d'oublier avant leur prochaine révision.</small></div>
+            <button class="primary small" type="button" id="mem-fading-go"></button>
+          </div>
+        </div>
+        <!-- Plan de révision (semestre, ou cours sans semestre) -->
+        <div class="card plan-card" id="plan-card" hidden>
+          <div id="plan-setup" hidden>
+            <h2>Ton plan de révision</h2>
+            <p class="muted">Pirouette te rappelle chaque séance.</p>
+            <div class="plan-form">
+              <span>Une séance</span>
+              <select id="plan-every" class="chip" aria-label="Rythme des séances">
+                <option value="1">tous les jours</option><option value="2" selected>tous les 2 jours</option>
+                <option value="3">tous les 3 jours</option><option value="7">chaque semaine</option>
+              </select>
+              <span>de</span>
+              <select id="plan-minutes" class="chip" aria-label="Durée d'une séance">
+                <option value="15" selected>15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option>
+              </select>
+            </div>
+            <div class="actions">
+              <button class="primary" type="button" id="plan-save">Lancer mon plan</button>
+              <button class="ghost" type="button" id="plan-cancel" hidden>Annuler</button>
+            </div>
+          </div>
+          <div id="plan-view" hidden>
+            <div class="plan-head">
+              <h2>Ton plan</h2>
+              <span class="muted" id="plan-rhythm"></span>
+              <button class="link-button" type="button" id="plan-edit">Modifier</button>
+            </div>
+            <p class="plan-next" id="plan-next"></p>
+            <p class="muted" id="plan-regular"></p>
+            <button class="primary" type="button" id="plan-start">Commencer la séance</button>
+          </div>
+        </div>
+
         <!-- Maîtrise par chapitre (et de quoi réviser chacun : son quiz, ses cartes, ou les deux mélangés) -->
         <div class="card prep-card" id="mastery-card" hidden>
           <div class="prep-head"><span class="mastery-ring prep-ring" id="prep-ring"><span></span></span>
@@ -435,7 +452,7 @@
 
     <!-- Mode partiel : préparation -->
     <section id="view-partiel" class="view" hidden>
-      <h1>Mode partiel</h1>
+      <h1>Partiel blanc</h1>
       <p class="muted">Un partiel blanc sur <strong id="partiel-course-name"></strong> : pas de correction avant la fin, une note sur 20.</p>
       <div class="card">
         <div class="field">
@@ -571,6 +588,19 @@
           <button class="ghost small" type="button" id="update-check">Vérifier les mises à jour</button>
         </div>
         <p class="status" id="update-status" hidden></p>
+        <!-- Réglage caché (7 clics sur le numéro de version) : les versions bêta du développeur, dépôt privé -->
+        <div class="beta-box" id="beta-box" hidden>
+          <label class="toggle-row first">
+            <input type="checkbox" id="beta-on">
+            <span><strong>Recevoir les versions bêta</strong>
+              <small class="muted">Mac Apple Silicon. Elles viennent du dépôt privé : il faut un jeton GitHub en lecture seule sur ce dépôt.</small></span>
+          </label>
+          <form class="beta-token" id="beta-form">
+            <input type="password" id="beta-token" placeholder="Jeton GitHub (github_pat_…)" autocomplete="off" spellcheck="false" aria-label="Jeton GitHub">
+            <button class="ghost small" type="submit">Enregistrer</button>
+          </form>
+          <p class="muted small-text" id="beta-state"></p>
+        </div>
       </div>
 
       <div class="card" id="revision-card">
@@ -585,6 +615,11 @@
           <input type="time" id="reminder-time" value="19:00">
           <button class="ghost small" type="button" id="reminder-test">Essayer maintenant</button>
         </div>
+        <label class="toggle-row" id="progressive-row">
+          <input type="checkbox" id="progressive-on" checked>
+          <span><strong>Apprendre pas à pas</strong>
+            <small class="muted">Une carte nouvelle ou ratée arrive d'abord en QCM (tu la reconnais), puis en flashcard (tu la retrouves seul). Une question de quiz bien sue revient sans les choix.</small></span>
+        </label>
         <div class="field inline-field">
           <label for="daily-size">Taille de la révision du jour</label>
           <input type="number" id="daily-size" min="10" max="200" value="30">
@@ -855,12 +890,14 @@
       <!-- Compte Microsoft (école) : OneDrive et OneNote, suivis comme un dossier de l'ordinateur (microsoft.py) -->
       <div class="card" id="ms-card" hidden>
         <h2>OneDrive et OneNote</h2>
-        <p class="muted small-text">Tes cours sont sur OneDrive (Word en ligne) ou dans OneNote ? Connecte ton compte Microsoft (celui de l'école). Ensuite, dans chaque matière : <b>Réglages</b> › <b>Dossier suivi</b> › <b>OneDrive / OneNote</b>. Pirouette ne fait que lire tes cours.</p>
+        <p class="muted small-text">Tes cours sont sur OneDrive (Word en ligne) ou dans OneNote ? Connecte ton compte Microsoft (celui de l'école), puis choisis ce que suit chaque matière. Pirouette ne fait que lire tes cours.</p>
         <div class="ms-row">
           <span class="ms-status" id="ms-status"></span>
           <button class="primary small ms-btn" type="button" id="ms-connect"><svg class="ms-logo" viewBox="0 0 16 16" aria-hidden="true"><path fill="#f25022" d="M0 0h7.5v7.5H0z"/><path fill="#7fba00" d="M8.5 0H16v7.5H8.5z"/><path fill="#00a4ef" d="M0 8.5h7.5V16H0z"/><path fill="#ffb900" d="M8.5 8.5H16V16H8.5z"/></svg>Se connecter avec Microsoft</button>
           <button class="ghost small" type="button" id="ms-disconnect" hidden>Se déconnecter</button>
         </div>
+        <!-- Connecté : chaque matière, ce qu'elle suit, et un bouton pour choisir sa section ou son dossier -->
+        <div class="ms-subjects" id="ms-subjects" hidden></div>
       </div>
 
       <div class="card" id="agenda-card">
@@ -882,8 +919,11 @@
           <label class="toggle-row first">
             <input type="checkbox" id="cal-on">
             <span><strong>Mettre mes révisions dans Calendrier</strong>
-              <small class="muted">Dans un calendrier « Pirouette », qui arrive aussi sur ton iPhone par iCloud. Déplace une révision : elle reste où tu la mets. Supprime-la : elle passe au lendemain.</small></span>
+              <small class="muted">Dans un calendrier « Pirouette », qui arrive aussi sur ton iPhone par iCloud. Déplace-le : Pirouette suit. Supprime-le : les révisions passent au lendemain.</small></span>
           </label>
+          <div class="cal-hour"><label for="cal-mode">Dans Calendrier</label><select id="cal-mode">
+            <option value="daily">Un bloc par jour (le détail est dans Pirouette)</option>
+            <option value="detail">Une révision par cours</option></select></div>
           <div class="cal-hour"><label for="cal-hour">Heure de tes révisions</label><select id="cal-hour"></select></div>
           <p class="agenda-status" id="cal-status" hidden></p>
         </div>
@@ -982,6 +1022,10 @@
       <!-- Dossier suivi : les nouveaux cours trouvés, à ajouter ou à ignorer (choix retenu) -->
       <div class="watch-new" id="watch-new" hidden></div>
       <p class="status" id="course-status" hidden></p>
+      <!-- Plusieurs cours de la matière sans quiz ni flashcards : une seule demande pour les préparer tous -->
+      <div class="prepare-all" id="prepare-subject" hidden></div>
+      <!-- Schémas à trous : ceux que Claude a préparés (à vérifier), ou les schémas du cours pas encore utilisés -->
+      <div class="prepare-all occl-suggest" id="occl-suggest" hidden></div>
       <!-- Un cours tout juste ajouté (ni quiz ni flashcards) : un seul bouton, Claude découpe puis crée tout -->
       <div class="ready-card" id="ready-card" hidden>
         <div class="ready-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></svg></div>
@@ -1003,6 +1047,8 @@
         <div class="actions">
           <button class="primary small" type="button" id="news-copy">Mettre à jour avec Claude</button>
           <button class="ghost small" type="button" id="outdated-open" hidden>Vérifier moi-même</button>
+          <button class="ghost small" type="button" id="outdated-keep-all" hidden>Tout garder</button>
+          <button class="primary small" type="button" id="news-ok" hidden>OK</button>
           <button class="link-button" type="button" id="news-dismiss">Ignorer</button>
         </div>
         <p class="status" id="news-status" hidden></p>
@@ -1042,7 +1088,8 @@
                 <span class="head-actions">
                   <button class="primary small" data-create="quiz">+ Nouveau quiz</button>
                   <div class="kebab"><button class="icon kebab-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Options" aria-label="Options"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>
-                    <div class="kebab-menu" role="menu" hidden><button type="button" role="menuitem" data-import>Importer des quiz</button></div></div>
+                    <div class="kebab-menu" role="menu" hidden><button type="button" role="menuitem" data-import>Importer des quiz</button>
+                      <button type="button" role="menuitem" class="danger" data-delete-all="quizzes">Supprimer tous les quiz</button></div></div>
                 </span>
               </div>
               <p class="status" id="quiz-status" hidden></p>
@@ -1064,10 +1111,12 @@
                   <div class="kebab"><button class="icon kebab-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Options" aria-label="Options"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>
                     <div class="kebab-menu" role="menu" hidden>
                       <button type="button" role="menuitem" id="card-write">Écrire une carte</button>
+                      <button type="button" role="menuitem" id="occl-open">Créer un schéma à trous</button>
                       <button type="button" role="menuitem" id="cards-flip-all">Voir les réponses</button>
                       <button type="button" role="menuitem" id="cards-clarify">Relire avec Claude</button>
                       <button type="button" role="menuitem" data-import>Importer des cartes</button>
                       <button type="button" role="menuitem" id="cards-export">Exporter les cartes</button>
+                      <button type="button" role="menuitem" class="danger" data-delete-all="cards">Supprimer toutes les cartes</button>
                     </div></div>
                 </span>
               </div>
@@ -1101,6 +1150,12 @@
             <button class="ghost small" type="button" id="watch-stop" hidden>Ne plus suivre</button></div>
           <div class="set-row"><label class="set-label" for="course-rev-minutes">Durée d'une révision<small>Le quiz de chaque révision s'adapte à cette durée.</small></label>
             <select id="course-rev-minutes" class="chip set-select"></select></div>
+          <div class="set-row"><label class="set-label" for="course-rev-mode">Comment tu révises<small id="course-rev-mode-help"></small></label>
+            <select id="course-rev-mode" class="chip set-select">
+              <option value="quiz">Avec le quiz</option>
+              <option value="exercices">Avec des exercices</option>
+              <option value="relecture">En relisant</option>
+            </select></div>
           <div class="set-row set-notes"><label class="set-label" for="course-notes">Consignes pour Claude<small>Ajoutées à chaque création de quiz et de flashcards de cette matière.</small></label>
             <textarea id="course-notes" class="claude-notes" rows="2" maxlength="1000" placeholder="ex. ignore l&#39;introduction de chaque chapitre ; seulement les cours à partir du 12 mars ; pas de questions sur les dates"></textarea></div>
           <div class="set-row"><span class="set-label">Quiz et flashcards</span><span class="set-value muted">D'un paquet .zip, d'un tableau ou d'un .txt</span>
@@ -1281,7 +1336,7 @@
       <div class="session-top">
         <p class="muted small-text session-origin"><span id="session-origin"></span><span class="retry-tag" id="session-retry" hidden></span></p>
         <div class="session-tools">
-          <button class="icon flag-btn" type="button" id="session-flag" title="Signaler une erreur" aria-label="Signaler une erreur dans cette carte ou cette question">
+          <button class="icon flag-btn is-folded" type="button" id="session-flag" title="Signaler une erreur" aria-label="Signaler une erreur dans cette carte ou cette question">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg></button>
           <div class="flag-pop" id="flag-pop" role="dialog" aria-label="Signaler une erreur" hidden>
             <strong>Qu'est-ce qui ne va pas ?</strong>
@@ -1290,7 +1345,7 @@
             <div class="flag-actions"><button class="ghost small" type="button" id="flag-cancel">Annuler</button>
               <button class="primary small" type="button" id="flag-send">Signaler</button></div>
           </div>
-          <button class="ghost small" type="button" id="session-prev" title="Revenir à la carte ou la question d'avant, et changer ta réponse" hidden>← Précédent</button>
+          <button class="ghost small" type="button" id="session-prev" title="Revoir la carte ou la question d'avant, avec ta réponse et la correction" hidden>← Précédent</button>
           <button class="icon voice-toggle" type="button" id="voice-toggle" aria-pressed="false" aria-label="Lire les cartes à voix haute">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6"/><path class="wave" d="M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
           <div class="filters mini" id="session-mode" role="radiogroup" aria-label="Façon de réviser les cartes">
@@ -1341,8 +1396,9 @@
           <button class="icon card-more-btn" type="button" id="card-more-btn" aria-haspopup="true" aria-expanded="false" title="Cette carte" aria-label="Options de la carte">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>
           <div class="card-more-menu" id="card-more-menu" hidden>
+            <button type="button" id="card-ask-claude">Expliquer avec Claude</button>
+            <button type="button" data-more-flag>Signaler une erreur</button>
             <button type="button" id="card-edit-current">Modifier cette carte</button>
-            <button type="button" id="card-clarify-current">Clarifier avec Claude</button>
             <button type="button" class="danger" id="card-delete-current">Supprimer cette carte</button>
           </div>
         </div>
@@ -1360,13 +1416,35 @@
           <button id="sq-dunno" class="ghost" type="button" hidden>Je ne sais pas</button>
           <button id="sq-next" class="primary" hidden>Continuer</button>
         </div>
+        <!-- « ⋯ » sous la question, comme pour les cartes : la signaler (Claude la corrigera) ou la supprimer -->
+        <div class="card-more" id="sq-keys">
+          <button class="icon card-more-btn" type="button" id="sq-more-btn" aria-haspopup="true" aria-expanded="false" title="Cette question" aria-label="Options de la question">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>
+          <div class="card-more-menu" id="sq-more-menu" hidden>
+            <button type="button" data-more-flag>Signaler une erreur</button>
+            <button type="button" class="danger" id="sq-delete-current">Supprimer cette question</button>
+          </div>
+        </div>
       </div>
-      <div id="cards-done" class="card center" hidden>
-        <h2>Séance terminée</h2>
-        <p id="cards-summary"></p>
-        <div class="actions center-actions">
-          <button class="primary" id="session-correction-btn">Voir la correction</button>
-          <button class="ghost" id="session-done-back">Terminer</button>
+      <!-- Revenir en arrière : on revoit sa réponse et la correction, sans pouvoir y répondre de nouveau -->
+      <div class="peek-bar" id="peek-bar" hidden>
+        <span id="peek-text"></span>
+        <span class="peek-actions"><button class="ghost" type="button" id="peek-redo">Changer ma réponse</button>
+        <button class="primary" type="button" id="peek-next">Suivant</button></span>
+      </div>
+      <!-- Fin de séance : le score, ce qui a été su ou non, quand ça revient, et la suite de la journée en un clic -->
+      <div id="cards-done" class="card end-card" hidden>
+        <div class="end-top">
+          <span class="mastery-ring end-ring" id="end-ring"><span></span></span>
+          <div><h2 id="end-title">Séance terminée</h2><p class="muted" id="end-sub"></p></div>
+        </div>
+        <div class="end-stats" id="cards-summary"></div>
+        <p class="end-next-date" id="end-when" hidden></p>
+        <div class="end-next" id="end-next" hidden></div>
+        <div class="actions end-actions">
+          <button class="primary" id="session-done-back">Terminer</button>
+          <button class="ghost" id="session-correction-btn">Voir la correction</button>
+          <button class="ghost" id="end-redo" hidden>Refaire mes erreurs</button>
         </div>
       </div>
       <div id="session-correction" hidden>
@@ -1808,6 +1886,51 @@
   </dialog>
 
   <!-- Écrire ou corriger une flashcard -->
+  <!-- Programmer une révision : un quiz, un cours ou une matière, certains jours (Planning, Accueil) -->
+  <dialog id="prog-dialog" class="report-dialog plan-dialog" aria-label="Programmer une révision">
+    <h2>Programmer une révision</h2>
+    <p class="muted small-text">Elle s'ajoute à ton Planning et à ton Accueil, les jours choisis.</p>
+    <div class="field"><label for="prog-course">Matière</label><select id="prog-course"></select></div>
+    <div class="field"><label for="prog-what">Quoi</label><select id="prog-what"></select></div>
+    <div class="plan-dates">
+      <div class="field"><label for="prog-start">Du</label><input type="date" id="prog-start"></div>
+      <div class="field"><label for="prog-end">Au</label><input type="date" id="prog-end"></div>
+    </div>
+    <div class="field"><span class="field-label">Les jours</span>
+      <div class="prog-days" id="prog-days"></div>
+      <div class="plan-quick"><button class="link-button" type="button" data-plan-days="0,1,2,3,4,5,6">Tous les jours</button>
+        <button class="link-button" type="button" data-plan-days="0,1,2,3,4">Du lundi au vendredi</button></div></div>
+    <div class="plan-dates">
+      <div class="field"><label for="prog-time">Heure <small class="muted">(facultatif)</small></label><input type="time" id="prog-time"></div>
+      <div class="field"><label for="prog-minutes">Durée</label><select id="prog-minutes"></select></div>
+    </div>
+    <p class="error" id="prog-error" hidden></p>
+    <div class="actions"><button class="ghost" type="button" id="prog-cancel">Annuler</button><button class="primary" type="button" id="prog-save">Programmer</button></div>
+  </dialog>
+
+  <!-- Schéma à trous : on choisit une figure du cours (ou une image), on trace les zones à cacher, une carte par zone -->
+  <dialog id="occl-dialog" class="report-dialog occl-dialog" aria-label="Schéma à trous">
+    <h2>Schéma à trous</h2>
+    <div id="occl-pick">
+      <p class="muted">Choisis un schéma de ton cours, ou importe une image (capture d'écran, photo du tableau…).</p>
+      <div class="occl-grid" id="occl-grid"></div>
+      <label class="ghost small fake-button occl-upload">Importer une image<input type="file" id="occl-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label>
+    </div>
+    <div id="occl-edit" hidden>
+      <input type="text" id="occl-title" maxlength="200" placeholder="Titre du schéma (ex. Le neurone)" aria-label="Titre du schéma">
+      <p class="muted small-text">Trace un rectangle sur chaque zone à cacher, puis écris ce qu'elle cache ; fais glisser une zone pour la déplacer. Une carte par zone.</p>
+      <div class="occl-stage" id="occl-stage"><img id="occl-img" alt="Le schéma" draggable="false"><div id="occl-boxes"></div></div>
+      <ol class="occl-list" id="occl-list"></ol>
+    </div>
+    <p class="error" id="occl-error" hidden></p>
+    <div class="actions">
+      <button class="ghost" type="button" id="occl-back" hidden>← Autre image</button>
+      <button class="link-button" type="button" id="occl-skip" hidden>Ignorer ce schéma</button>
+      <button class="ghost" type="button" id="occl-cancel">Annuler</button>
+      <button class="primary" type="button" id="occl-save" hidden>Créer les cartes</button>
+    </div>
+  </dialog>
+
   <dialog id="card-dialog" class="report-dialog">
     <form id="card-form">
       <h2 id="card-dialog-title">Nouvelle carte</h2>
@@ -1905,6 +2028,20 @@
   </div>
 
   <script src="/static/compat.js"></script>
-  <script src="/static/app.js"></script>
+  <!-- L'interface, un fichier par écran (chargés dans cet ordre : ils partagent leurs fonctions) -->
+  <script src="/static/js/01-socle.js"></script>
+  <script src="/static/js/02-accueil.js"></script>
+  <script src="/static/js/03-planning.js"></script>
+  <script src="/static/js/04-matieres.js"></script>
+  <script src="/static/js/05-reglages.js"></script>
+  <script src="/static/js/06-cours.js"></script>
+  <script src="/static/js/07-creation.js"></script>
+  <script src="/static/js/08-revision.js"></script>
+  <script src="/static/js/09-quiz.js"></script>
+  <script src="/static/js/10-bienvenue.js"></script>
+  <script src="/static/js/11-outils.js"></script>
+  <script src="/static/js/12-partiel.js"></script>
+  <script src="/static/js/13-systeme.js"></script>
+  <script src="/static/js/14-social.js"></script>
 </body>
 </html>

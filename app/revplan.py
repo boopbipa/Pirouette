@@ -13,7 +13,7 @@ l'agenda à jour sans jamais défaire ce que tu y as changé.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 MARK = re.compile(r"\[pirouette:([0-9a-f]{12}):([0-9a-f]{8}):(\d{4}-\d{2}-\d{2})(:avant)?\]")
@@ -29,6 +29,7 @@ class Slot:
     start: datetime
     end: datetime
     fixed: bool = False  # heure choisie (déplacée dans le planning de Pirouette ou dans Calendrier)
+    parts: list = field(default_factory=list)  # un bloc du jour : les révisions (clés) qu'il regroupe
 
 
 def key_of(course_id: str, file_id: str, day: str, before: bool = False) -> str:
@@ -44,7 +45,17 @@ def marker(key: str) -> str:
     return f"[pirouette:{key}]"
 
 
+DAY_MARK = re.compile(r"\[pirouette:jour:(\d{4}-\d{2}-\d{2})\]")
+
+
+def day_key(day: str) -> str:
+    return f"jour:{day}"
+
+
 def key_in(notes: str | None) -> str | None:
+    d = DAY_MARK.search(notes or "")
+    if d:
+        return day_key(d.group(1))
     m = MARK.search(notes or "")
     return f"{m.group(1)}:{m.group(2)}:{m.group(3)}{m.group(4) or ''}" if m else None
 
@@ -55,21 +66,24 @@ def _round_up(moment: datetime, step: int = 5) -> datetime:
     return moment + timedelta(minutes=extra)
 
 
-def place(items: list[dict], busy: list[tuple[datetime, datetime]], hour: str, now: datetime) -> list[Slot]:
+def place(items: list[dict], busy: list[tuple[datetime, datetime]], hour: str, now: datetime,
+          hours: dict | None = None) -> list[Slot]:
     """Les horaires des révisions. `items` : {course_id, file_id, day, before, course, title, minutes, reason}.
-    `busy` : les cours de l'école (début, fin)."""
-    h, m = (int(x) for x in hour.split(":"))
+    `busy` : les cours de l'école (début, fin). `hours` : l'heure choisie d'un jour (un bloc déplacé), à laquelle ses
+    révisions commencent, même si c'est passé ou pendant un cours."""
     out: list[Slot] = []
     by_day: dict[str, list[dict]] = {}
     for item in items:
         by_day.setdefault(item["day"], []).append(item)
     for day, todo in sorted(by_day.items()):
+        h, m = (int(x) for x in ((hours or {}).get(day) or hour).split(":"))
         midnight = datetime.combine(date.fromisoformat(day), datetime.min.time())
         cursor = midnight.replace(hour=h, minute=m)
-        if day == now.date().isoformat():
+        chosen = bool((hours or {}).get(day))
+        if day == now.date().isoformat() and not chosen:
             cursor = max(cursor, _round_up(now + GAP))
         todo.sort(key=lambda i: (not i.get("at"), not i.get("before"), i["course"], i["title"]))
-        taken = list(busy)
+        taken = [] if chosen else list(busy)
         for item in todo:
             length = timedelta(minutes=max(5, 5 * round(max(item["minutes"], 1) / 5)))
             key = key_of(item["course_id"], item["file_id"], day, item.get("before", False))
@@ -102,7 +116,15 @@ def sync(calendar, slots: list[Slot], state: dict, is_done, now: datetime) -> di
     à Pirouette de reporter ou de suivre (puis de relancer un tour pour que tout concorde)."""
     today = now.date()
     # Large : une révision déplacée loin (dans un mois) ne doit pas passer pour supprimée
-    found = {e["key"]: e for e in calendar.events(today - timedelta(days=31), today + timedelta(days=62)) if e.get("key")}
+    found = {}
+    for e in calendar.events(today - timedelta(days=31), today + timedelta(days=62)):
+        if not e.get("key"):
+            continue
+        if e["key"].startswith("jour:"):  # un bloc du jour (l'autre façon) : remplacé par une révision par cours
+            if e["start"] > now and not e["title"].startswith(DONE):
+                calendar.delete(e["id"])
+            continue
+        found[e["key"]] = e
     created: dict = state.setdefault("created", {})
     skipped: list = state.setdefault("skipped", [])
     stats = {"postponed": [], "moved": [], "resized": [], "retimed": [], "created": 0, "deleted": 0, "done": 0}
@@ -225,4 +247,145 @@ def sync(calendar, slots: list[Slot], state: dict, is_done, now: datetime) -> di
         lens.pop(k, None)
     for k in [k for k in starts if k not in found and k not in wanted]:
         starts.pop(k, None)
+    return stats
+
+
+# ---------- Un seul bloc par jour ----------
+# « Révisions · 45 min » dans Calendrier, à une heure libre ; le détail (quels cours) est dans Pirouette et dans la note
+# de l'événement. Déplacé à une autre heure : toutes les révisions du jour suivent. À un autre jour : elles y passent.
+# Supprimé : elles sont remises au lendemain. Faites : le bloc reste, coché « ✓ ».
+
+def daily_items(items: list[dict]) -> tuple[list[dict], dict, set]:
+    """Pour les placer en un bloc : l'heure choisie d'une révision devient celle de tout son jour (la plus tôt),
+    et les révisions du jour se suivent. Renvoie (révisions, heure de chaque jour, jours à heure choisie)."""
+    hours: dict[str, str] = {}
+    for item in items:
+        if item.get("at") and (item["day"] not in hours or item["at"] < hours[item["day"]]):
+            hours[item["day"]] = item["at"]
+    return [{**i, "at": None} for i in items], hours, set(hours)
+
+
+def daily(slots: list[Slot], items: dict, fixed_days: set = frozenset()) -> list[Slot]:
+    """Les révisions placées (`slots`), regroupées en un bloc par jour. `items` : clé → révision."""
+    by_day: dict[str, list[Slot]] = {}
+    for slot in slots:
+        by_day.setdefault(parse_key(slot.key)[2], []).append(slot)
+    out = []
+    for day, group in sorted(by_day.items()):
+        group.sort(key=lambda s: s.start)
+        start, end = group[0].start, max(s.end for s in group)
+        minutes = round((end - start).total_seconds() / 60)
+        courses = list(dict.fromkeys(items[s.key]["course"] for s in group))
+        title = f"Réviser {courses[0]}" if len(courses) == 1 else (
+            f"Révisions · {courses[0]}, {courses[1]}" if len(courses) == 2 else f"Révisions · {len(courses)} cours")
+        lines = [f"• {items[s.key]['course']} : {items[s.key]['title']} ({round((s.end - s.start).total_seconds() / 60)} min)"
+                 for s in group]
+        notes = (f"Environ {minutes} min.\n" + "\n".join(lines) + "\n\nOuvre Pirouette pour faire les quiz."
+                 f"\n\n[pirouette:{day_key(day)}]")
+        out.append(Slot(day_key(day), title, notes, start, end, fixed=day in fixed_days, parts=[s.key for s in group]))
+    return out
+
+
+def sync_daily(calendar, slots: list[Slot], state: dict, is_done, now: datetime) -> dict:
+    """Comme `sync`, pour les blocs du jour. `state["days"]` : jour → {parts, start, len, title} tels que vus la
+    dernière fois. Renvoie {"postponed": [clés], "moved": [(clé, nouveau jour)], "retimed": [(clé, HH:MM)], …}."""
+    today = now.date()
+    found = {}
+    stats = {"postponed": [], "moved": [], "retimed": [], "resized": [], "created": 0, "deleted": 0, "done": 0}
+    for event in calendar.events(today - timedelta(days=31), today + timedelta(days=62)):
+        k = event.get("key")
+        if not k:
+            continue
+        if not k.startswith("jour:"):  # une révision par cours (avant) : remplacée par les blocs, sauf faite ou passée
+            if event["start"] > now and not is_done(k):
+                calendar.delete(event["id"])
+                stats["deleted"] += 1
+            continue
+        if k in found:  # deux blocs pour un jour : on n'en garde qu'un
+            calendar.delete(event["id"])
+            continue
+        found[k] = event
+    days: dict = state.setdefault("days", {})
+    skipped: list = state.setdefault("skipped_days", [])
+    all_done = lambda day: bool(days.get(day, {}).get("parts")) and all(is_done(p) for p in days[day]["parts"])
+
+    # Déplacé à un autre jour : ses révisions y passent
+    for k, event in list(found.items()):
+        day, new_day = k[5:], event["start"].date().isoformat()
+        if new_day == day or all_done(day):
+            continue
+        info = days.pop(day, {})
+        stats["moved"] += [(p, new_day) for p in info.get("parts", []) if not is_done(p)]
+        calendar.renote(event["id"], (event.get("notes") or "").replace(f"[pirouette:{k}]", f"[pirouette:{day_key(new_day)}]"))
+        other = found.pop(day_key(new_day), None)
+        if other:  # il y avait déjà un bloc ce jour-là : celui que tu as déplacé le remplace
+            calendar.delete(other["id"])
+        found[day_key(new_day)] = found.pop(k)
+        merged = list(dict.fromkeys(days.get(new_day, {}).get("parts", []) + info.get("parts", [])))
+        days[new_day] = {**info, "parts": merged, "start": event["start"].isoformat(timespec="minutes")}
+        if new_day in skipped:
+            skipped.remove(new_day)
+    # Supprimé à la main : ses révisions passent au lendemain
+    gone = [d for d in days if day_key(d) not in found and d >= today.isoformat()]
+    if len(gone) >= MASS_DELETE:  # calendrier supprimé ou vidé : on repart de zéro
+        for d in gone:
+            days.pop(d, None)
+        gone = []
+    for d in gone:
+        info = days.pop(d)
+        if not all(is_done(p) for p in info.get("parts", [])):
+            stats["postponed"] += [p for p in info.get("parts", []) if not is_done(p)]
+            skipped.append(d)
+    if stats["moved"] or stats["postponed"]:
+        state["skipped_days"] = skipped[-60:]
+        return stats
+
+    wanted = {s.key for s in slots}
+    for slot in slots:
+        day = slot.key[5:]
+        if day in skipped:
+            continue
+        event = found.get(slot.key)
+        info = days.get(day) or {}
+        length = round((slot.end - slot.start).total_seconds() / 60)
+        if event is None:
+            calendar.create(slot)
+            days[day] = {"parts": slot.parts, "start": slot.start.isoformat(timespec="minutes"), "len": length, "title": slot.title}
+            stats["created"] += 1
+            continue
+        start = event["start"]
+        if info.get("start") and start.isoformat(timespec="minutes") != info["start"]:
+            # Déplacé à une autre heure dans Calendrier : tout le jour suit
+            stats["retimed"] += [(p, start.strftime("%H:%M")) for p in slot.parts]
+        elif slot.fixed and start != slot.start:  # heure choisie dans Pirouette : le bloc suit
+            calendar.move(event["id"], slot.start, slot.start + (event["end"] - event["start"]))
+            event["end"], start = slot.start + (event["end"] - event["start"]), slot.start
+        in_cal = round((event["end"] - event["start"]).total_seconds() / 60)
+        if (not info.get("len") or in_cal == info["len"]) and in_cal != length and day != today.isoformat():
+            calendar.resize(event["id"], start + (slot.end - slot.start))  # le contenu du jour a changé
+            in_cal = length
+        title = event["title"]
+        if (not info.get("title") or title == info["title"]) and title != slot.title:
+            calendar.retitle(event["id"], slot.title)  # tu ne l'as pas renommé : il dit ce qu'il y a à faire
+            title = slot.title
+        if (event.get("notes") or "") != slot.notes:
+            calendar.renote(event["id"], slot.notes)
+        days[day] = {"parts": list(dict.fromkeys(info.get("parts", []) + slot.parts)),
+                     "start": start.isoformat(timespec="minutes"), "len": in_cal, "title": title}
+    for k, event in found.items():
+        day = k[5:]
+        if k in wanted:
+            continue
+        if all_done(day):
+            if not event["title"].startswith(DONE):
+                calendar.retitle(event["id"], DONE + event["title"])
+                days[day]["title"] = DONE + event["title"]
+                stats["done"] += 1
+        elif event["start"] > now:
+            calendar.delete(event["id"])  # plus rien à réviser ce jour-là
+            days.pop(day, None)
+            stats["deleted"] += 1
+    for d in [d for d in days if d < (today - timedelta(days=31)).isoformat()]:
+        days.pop(d, None)
+    state["skipped_days"] = skipped[-60:]
     return stats

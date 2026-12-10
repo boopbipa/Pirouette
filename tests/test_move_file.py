@@ -59,3 +59,29 @@ def test_rename_file_keeps_its_real_name(tmp_path, monkeypatch):
     assert entry["title"] == "Cours magistral 1" and entry["name"] == "CM1.txt"  # une nouvelle version la reconnaît
     course = client.put(f"/api/courses/{psy['id']}/files/{fid}/title", json={"title": ""}).json()
     assert "title" not in next(f for f in course["files"] if f["id"] == fid)
+
+
+def test_remove_a_course_with_its_quizzes_and_cards(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    from app.storage import Store
+    store = Store(tmp_path)
+    monkeypatch.setattr(main, "store", store)
+    client = TestClient(main.app)
+    course = store.create_course("Psychologie")
+    store.add_file(course["id"], "CM1.pdf", b"x", "texte un")
+    store.add_file(course["id"], "CM2.pdf", b"x", "texte deux")
+    f1, f2 = [f["id"] for f in store.get_course(course["id"])["files"]]
+    for name in ["CM1.pdf", "CM2.pdf"]:
+        store.save_quiz({"course_id": course["id"], "course_name": "Psychologie", "title": name, "scope": [],
+                         "sources": [f"{name} — Tout"], "questions": [{"question": "?"}]})
+    store.save_doc(course["id"], "cards", {"cards": [{"id": "a", "front": "A", "back": "a", "origin": ["CM1.pdf — Tout"]},
+                                                     {"id": "b", "front": "B", "back": "b", "origin": ["CM2.pdf — Tout"]}]})
+    # Retirer CM1 avec ses quiz et cartes : ceux de CM2 restent
+    client.delete(f"/api/courses/{course['id']}/files/{f1}?items=1")
+    assert [q["title"] for q in store.list_quizzes(course["id"])] == ["CM2.pdf"]
+    assert [c["id"] for c in store.get_doc(course["id"], "cards")["cards"]] == ["b"]
+    # Tous les quiz de la matière d'un coup ; les cartes restent
+    assert client.post(f"/api/courses/{course['id']}/items/delete", json={"quizzes": True}).json() == {"quizzes": 1, "cards": 0}
+    assert store.list_quizzes(course["id"]) == [] and len(store.get_doc(course["id"], "cards")["cards"]) == 1
+    assert client.post(f"/api/courses/{course['id']}/items/delete", json={"cards": True, "file": f2}).json() == {"quizzes": 0, "cards": 1}

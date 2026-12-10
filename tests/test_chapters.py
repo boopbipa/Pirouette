@@ -102,7 +102,7 @@ def test_generation_uses_only_chosen_chapters(client, monkeypatch):
                                                     ("files", ("autre.txt", b"Annexe sans chapitre.", "text/plain"))])
     split_all(client, cid)
     files = client.get(f"/api/courses/{cid}").json()["files"]
-    bio, other = files
+    bio, other = sorted(files, key=lambda f: f["name"] != "bio.txt")  # rangés par nom : « autre » passe devant
     assert len(bio["chapters"]) == 3 and bio["chapters_by"] == "auto" and other["chapters"] == []
 
     def cards(chapters):

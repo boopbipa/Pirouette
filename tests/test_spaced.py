@@ -132,8 +132,20 @@ def test_a_failed_card_says_why_it_comes_back(tmp_path, monkeypatch):
     assert client.get(f"/api/progress?course={course['id']}").json()["weak"]["cards"] == 1
     items = client.get(f"/api/session?mode=weak&course={course['id']}").json()["items"]
     assert [(i["card"]["front"], i["retry"]) for i in items] == [("Neurone ?", "Ratée la dernière fois")]
-    assert main._question_retry({"right": 1, "wrong": 3, "last": True}) == "À retravailler"
+    assert main._question_retry({"right": 1, "wrong": 3, "last": True}) == ""  # réussie la dernière fois : plus à retravailler
+    assert main._question_retry({"right": 3, "wrong": 1, "last": False}) == "Ratée la dernière fois"
     assert main._question_retry({"right": 2, "wrong": 0, "last": True}) == ""
+
+
+def test_home_gives_everything_the_page_needs_at_once(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    monkeypatch.setattr(main, "store", store)
+    course = store.create_course("Neurosciences")
+    store.add_file(course["id"], "CM1.pdf", b"%PDF", "texte")
+    client = TestClient(main.app)
+    home = client.get("/api/home").json()
+    assert home["revisions"] == client.get("/api/revisions").json() and home["progress"] == client.get("/api/progress").json()
+    assert home["profile"] == client.get("/api/profile").json() and home["stats"] == client.get("/api/stats").json()
 
 
 def test_many_courses_added_at_once_are_spread_over_the_next_days(tmp_path, monkeypatch):
@@ -190,3 +202,23 @@ def test_a_normal_day_is_not_spread():
     some = [("a", {"id": f"f{i}", "name": f"CM{i}", "rev": {"start": "2026-10-01", "step": 3, "due": today.isoformat(), "last": "2026-10-25"}})
             for i in range(6)]
     assert spaced.spread(some, today) == []
+
+
+def test_a_subject_revised_by_exercises(tmp_path, monkeypatch):
+    """Statistiques se révise par des exercices : « difficile » fait revenir la révision demain, « facile » l'espace."""
+    store = Store(tmp_path)
+    monkeypatch.setattr(main, "store", store)
+    monkeypatch.setattr(main, "_calendar_soon", lambda: None)
+    client = TestClient(main.app)
+    course = store.create_course("Statistiques")
+    store.add_file(course["id"], "Stats C1.pdf", b"%PDF", "texte")
+    assert client.put(f"/api/courses/{course['id']}/rev-mode", json={"mode": "exercices"}).json() == {"rev_mode": "exercices"}
+    assert client.put(f"/api/courses/{course['id']}/rev-mode", json={"mode": "n'importe"}).status_code == 400
+    item = client.get("/api/revisions").json()["today"][0]
+    assert item["mode"] == "exercices"
+    hard = client.post(f"/api/revisions/{course['id']}/{item['file_id']}/done", json={"rating": "difficile"}).json()
+    assert hard["in_days"] == 1 and hard["step"] == 0 and hard["score"] == 40
+    easy = client.post(f"/api/revisions/{course['id']}/{item['file_id']}/done", json={"rating": "facile"}).json()
+    assert easy["step"] == 1 and easy["score"] == 100
+    client.put(f"/api/courses/{course['id']}/rev-mode", json={"mode": "quiz"})
+    assert "rev_mode" not in store.get_course(course["id"])

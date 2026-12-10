@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPTS = [ROOT / "app" / "static" / "app.js", ROOT / "app" / "static" / "compat.js", ROOT / "web" / "app.js"]
+SCRIPTS = [*sorted((ROOT / "app" / "static" / "js").glob("*.js")), ROOT / "app" / "static" / "compat.js", ROOT / "web" / "app.js"]
 
 
 def test_no_regex_lookbehind():
@@ -16,4 +16,4 @@ def test_no_regex_lookbehind():
 
 def test_compat_is_loaded_before_the_app():
     html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-    assert html.index("/static/compat.js") < html.index("/static/app.js")
+    assert html.index("/static/compat.js") < html.index("/static/js/")

@@ -94,3 +94,52 @@ def test_connection_flow(tmp_path, monkeypatch):
     page = client.get(f"/?code=abc&state={state}").text
     assert "C'est bon" in page and "eleve@ecole.fr" in page
     assert client.get("/api/microsoft").json() == {"available": True, "connected": True, "account": "eleve@ecole.fr"}
+
+
+def test_switching_from_pdf_to_onenote_keeps_the_course(tmp_path, monkeypatch):
+    """Une matière en PDF passe à OneNote : la page « Neuro C1 » est proposée comme nouvelle version de
+    « Neuro C1.pdf » ; acceptée, le cours garde son identifiant, son nom affiché, ses quiz et ses révisions."""
+    from fastapi.testclient import TestClient
+    from app import main, microsoft
+    from app.storage import Store, file_of
+    store = Store(tmp_path)
+    monkeypatch.setattr(main, "store", store)
+    course = store.create_course("Neuro")
+    store.add_file(course["id"], "Neuro C1.pdf", b"%PDF", "ancien texte")
+    store.add_file(course["id"], "Neuro C2.pdf", b"%PDF", "texte 2")
+    c1 = store.get_course(course["id"])["files"][0]
+    quiz = {"sources": ["Neuro C1.pdf — Tout"], "scope": []}
+    c = store.get_course(course["id"])
+    c["cloud"] = {"kind": "onenote", "id": "s", "name": "Neuro", "known": {}, "ignored": []}
+    store._save_course(c)
+    assert microsoft.matches(c, ["Neuro C1.md", "Neuro C3.md"]) == {"Neuro C1.md": {"id": c1["id"], "label": "Neuro C1", "kind": "PDF"}}
+    monkeypatch.setattr(microsoft, "take", lambda st, co, names: [(n, b"# Neuro C1\\nnouveau texte") for n in names])
+    client = TestClient(main.app)
+    job = client.post(f"/api/courses/{course['id']}/watch/add", json={"names": ["Neuro C1.md"], "replace": {"Neuro C1.md": c1["id"]}}).json()["job"]
+    import time
+    for _ in range(100):
+        if main.import_jobs().view(main.import_jobs().jobs[job["id"]])["status"] != "running":
+            break
+        time.sleep(0.05)
+    files = store.get_course(course["id"])["files"]
+    assert len(files) == 2
+    new = next(f for f in files if f["id"] == c1["id"])
+    assert new["name"] == "Neuro C1.md" and new["title"] == "Neuro C1" and "Neuro C1.pdf" in new["aliases"]
+    assert file_of(store.get_course(course["id"]), quiz) == c1["id"]           # ses quiz restent les siens
+    # Retirer un cours suivi : il n'est plus proposé ensuite
+    client.delete(f"/api/courses/{course['id']}/files/{c1['id']}")
+    assert "Neuro C1.md" in store.get_course(course["id"])["cloud"]["ignored"]
+
+
+def test_onenote_is_retried_when_it_answers_badly_the_first_time(monkeypatch):
+    import httpx
+    from app import microsoft
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return httpx.Response(504 if len(calls) == 1 else 200, json={"value": []}, request=httpx.Request("GET", url))
+    monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.setattr(microsoft, "_access_token", lambda store: "t")
+    monkeypatch.setattr(microsoft, "_pause", lambda *a: None)
+    assert microsoft.notebooks(None) == [] and len(calls) == 2

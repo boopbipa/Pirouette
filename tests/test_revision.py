@@ -29,3 +29,14 @@ def test_normalize_cards_skips_cards_already_in_deck():
 def test_cards_prompt_lists_existing_cards():
     assert "existent déjà" in build_cards_prompt("cours", 5, "français", avoid=["Q1 ?"])
     assert "existent déjà" not in build_cards_prompt("cours", 5, "français")
+
+
+def test_a_revision_quiz_has_20_to_25_items_whatever_its_length():
+    from datetime import date
+    from app import main
+    today = date(2026, 11, 2)
+    known = [{"id": str(i), "reviews": 3, "stability": 30.0, "difficulty": 4.0, "last_reviewed": "2026-11-01T10:00:00",
+              "due": "2026-12-01", "status": "known", "last_rating": "good"} for i in range(30)]
+    fresh = [{"id": f"n{i}"} for i in range(30)]
+    assert main._revision_size(known, [{"stat": {"last": True}}] * 10, today) == (8, 20)   # bien su : 20
+    assert main._revision_size(fresh, [{}] * 10, today) == (10, 25)                          # tout à voir : 25

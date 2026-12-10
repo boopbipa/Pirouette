@@ -76,12 +76,12 @@ def test_phone_pairs_with_the_code_and_its_reviews_come_back_to_the_mac(tmp_path
     result = run(s.run())
     assert result["applied"] == 2 and fake.tables["sync_events"] == []
     card = next(c for c in store.get_doc(course["id"], "cards")["cards"] if c["id"] == "c1")
-    assert card["last_reviewed"] == "2026-10-20T08:30:00" and card["due"] == "2026-10-22"
+    assert card["last_reviewed"] == "2026-10-20T08:30:00" and card["due"] == "2026-10-24"  # FSRS : 4 jours après une première réponse « bien »
     assert store.get_quiz("a1b2c3d4e5f6")["stats"]["0"]["last"] is False
     assert store.activity()["2026-10-20"][course["id"]]["cards"] == 1
     # La carte replanifiée repart en ligne
     deck = next(r["data"] for r in fake.tables["sync_docs"] if r["kind"] == "deck")
-    assert next(c for c in deck["cards"] if c["id"] == "c1")["due"] == "2026-10-22"
+    assert next(c for c in deck["cards"] if c["id"] == "c1")["due"] == "2026-10-24"
     # Un vieil évènement (la carte a été revue depuis) ne la fait pas reculer
     assert store.apply_remote_review(course["id"], "c1", "again", "2026-10-19T08:00:00") is False
     run(s.remove_device(signup["user"]["id"]))

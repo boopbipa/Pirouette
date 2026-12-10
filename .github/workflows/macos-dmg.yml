@@ -24,6 +24,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Parcours de l'interface dans un vrai navigateur (ouvrir chaque page, réviser, retourner une carte, signaler une
+  # erreur) : sur Linux, rapide et peu coûteux. Rien n'est publié si un parcours échoue.
+  interface:
+    name: Parcours de l'interface
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Dépendances
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          npm install --no-save playwright@1
+      - name: Parcours
+        # Avec le Chrome déjà présent sur la machine de GitHub : rien à télécharger (les serveurs de paquets
+        # d'Ubuntu tombent parfois en panne, et bloquaient alors toute la fabrication)
+        env:
+          PW_CHANNEL: chrome
+        run: node tests/ui/parcours.cjs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: parcours-en-echec
+          retention-days: 3
+          path: tests/ui/echecs/
+          if-no-files-found: ignore
+
   dmg:
     name: dmg (${{ matrix.label }})
     # Fabriqué et publié seulement sur le dépôt public (boopbipa/Pirouette), d'où l'app télécharge ses mises à jour.
@@ -215,11 +249,11 @@ jobs:
 
   release:
     name: Page de téléchargement
-    needs: [dmg, windows]
+    needs: [dmg, windows, interface]
     # Le Mac est publié même si la version Windows a échoué (elle rejoindra la version suivante), et même si GitHub
     # n'a trouvé aucun Mac Apple Silicon (manque de machines chez GitHub) : la version Intel sert alors aux deux
     # Comme les fabrications : seulement sur le dépôt public (sur le dépôt privé, il n'y a rien à publier)
-    if: ${{ always() && !github.event.repository.private && needs.dmg.result != 'cancelled' }}
+    if: ${{ always() && !github.event.repository.private && needs.dmg.result != 'cancelled' && needs.interface.result == 'success' }}
     # Un Mac Intel : les Mac Apple Silicon de GitHub manquent parfois pendant des heures (file d'attente)
     runs-on: macos-15-intel
     permissions:
