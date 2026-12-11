@@ -868,6 +868,7 @@ function shortChapter(title) {
   return m ? m[1] : title;
 }
 
+const SUBJECT_SERIES = 25;  // la révision du jour d'une matière : 25 cartes au plus par série (comme sur l'ordinateur)
 // Une matière : trois onglets pour réviser, comme sur l'ordinateur — Aujourd'hui, Quiz, Cartes
 const isWeak = (card) => Boolean(card.reviews) && (card.last_rating === "again" || (!card.last_rating && card.status === "review"));  // comme srs.is_weak
 function renderSubject(id, tab = "") {
@@ -875,6 +876,7 @@ function renderSubject(id, tab = "") {
   if (!course) { location.hash = "#/"; return; }
   if (!["quiz", "cartes"].includes(tab)) tab = "";
   const due = todayCards([id]);
+  const series = due.slice(0, SUBJECT_SERIES);  // jamais 388 cartes d'un coup : une série de 25, puis la suivante
   const all = (current().deck[id]?.cards || []).map((card) => ({ course, card }));
   const weak = all.filter((x) => isWeak(x.card));
   const quizzes = quizzesOf(id);
@@ -894,7 +896,8 @@ function renderSubject(id, tab = "") {
     body = `<section class="hero">
         <span class="ring big${due.length ? "" : " done"}" style="--m:${dayRing(id).pct}%;--c:${colorOf(course)}"><i>${dayRing(id).text}</i></span>
         <h2>${due.length ? "Ta révision du jour" : "C'est fait pour aujourd'hui"}</h2>
-        <p>${due.length ? `${plural(due.length, "carte", "cartes")} · environ ${Math.max(1, Math.round(due.length * 0.2))} min` : "Reviens demain, ou fais un quiz"}</p>
+        <p>${due.length ? `${plural(series.length, "carte", "cartes")} · environ ${Math.max(1, Math.round(series.length * 0.2))} min` : "Reviens demain, ou fais un quiz"}</p>
+        ${due.length > series.length ? `<p class="muted small">Encore ${due.length - series.length} ensuite : une série de ${SUBJECT_SERIES} à la fois</p>` : ""}
         ${due.length ? `<button class="primary" type="button" id="due">Commencer →</button>` : pool ? `<a class="ghost" href="${href("quiz")}">Faire un quiz</a>` : ""}
       </section>
 `;
@@ -922,7 +925,7 @@ function renderSubject(id, tab = "") {
     <nav class="seg" role="tablist">${[["", "Aujourd'hui"], ["quiz", "Quiz"], ["cartes", "Cartes"]].map(([t, label]) =>
       `<a role="tab" href="${href(t)}" class="${t === tab ? "on" : ""}" aria-selected="${t === tab}">${label}</a>`).join("")}</nav>
     ${body}`;
-  $("#due")?.addEventListener("click", () => startCards(due, course.name));
+  $("#due")?.addEventListener("click", () => startCards(series, course.name));
   $("#all")?.addEventListener("click", () => startCards(shuffle(all), course.name, { free: true }));
   app.querySelectorAll("[data-quiz]").forEach((b) => b.addEventListener("click", () => startQuiz(current().quiz[b.dataset.quiz])));
   if ($("#cards-go")) {
