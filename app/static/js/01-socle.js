@@ -289,7 +289,7 @@ function courseCrumbs(course, tab = null, ...more) {
   if (tab) list.push({ label: TAB_NAMES[tab], href: `#/cours/${course.id}/${tab}` });
   return [...list, ...more.map((label) => ({ label }))];
 }
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => pageLoaded.then(route));  // pas avant que tous les fichiers soient lus
 
 // Glisser à deux doigts vers la droite sur le trackpad : page précédente, comme dans Safari (une petite flèche
 // apparaît au bord gauche et suit le geste). Jamais pendant un quiz, une séance ou un partiel, ni dans une fenêtre
@@ -330,7 +330,16 @@ window.addEventListener("wheel", (e) => {
   }
 }, { passive: true });
 
+// Utilisé partout (dès les premières réponses du serveur) : ici, dans le premier fichier chargé
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+// Les fichiers de l'interface se chargent l'un après l'autre : sur un PC lent, une réponse du serveur arrivait parfois
+// avant que les derniers soient lus (« escapeHtml is not defined »). Toute réponse attend donc qu'ils le soient tous.
+const pageLoaded = document.readyState === "loading"
+  ? new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true })) : Promise.resolve();
 async function api(url, options = {}) {
+  await pageLoaded;
   const response = await fetch(url, options);
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));

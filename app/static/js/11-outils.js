@@ -163,9 +163,6 @@ $("#report-form").addEventListener("submit", async (e) => {
 });
 
 // ---------- Utilitaires ----------
-function escapeHtml(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
 function normalize(s) {
   return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
@@ -211,9 +208,10 @@ function formatDay(iso) {
 
 // Une fois tout le script chargé (les dernières parties, comme Messages, en ont besoin). Dans l'app, la fenêtre
 // reste cachée jusqu'à ce que la première page (les matières) soit affichée : elle apparaît d'un coup, déjà prête.
-setTimeout(() => route().finally(appReady));
+pageLoaded.then(() => route().finally(appReady));
 function appReady() {
   window.__pirouetteStarted = true;
+  document.querySelector(".boot-error")?.remove();  // affichée trop tôt (première page lente) : l'app a bien démarré
   const show = () => window.pywebview?.api?.ready?.();
   if (window.pywebview?.api) show();
   else window.addEventListener("pywebviewready", show, { once: true });

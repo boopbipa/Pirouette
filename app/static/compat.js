@@ -62,9 +62,13 @@
     if (window.__pirouetteStarted || !errors.length) return;
     const box = document.createElement("div");
     box.className = "boot-error";
-    box.innerHTML = "<b>Pirouette n'a pas pu s'afficher.</b><p>Ta version de macOS est peut-être trop ancienne pour cette version de "
-      + "Pirouette : fais les mises à jour du Mac (menu Pomme › Réglages Système › Mise à jour de logiciels), puis rouvre "
-      + "Pirouette. Si ça continue, envoie ce message à l'équipe :</p><code></code>";
+    var windows = /Windows/.test(navigator.userAgent);
+    box.innerHTML = "<b>Pirouette n'a pas pu s'afficher.</b><p>" + (windows
+      ? "Ferme Pirouette et rouvre-la. Si ça continue, fais les mises à jour de Windows (Paramètres › Windows Update), "
+        + "puis envoie ce message à l'équipe :"
+      : "Ta version de macOS est peut-être trop ancienne pour cette version de Pirouette : fais les mises à jour du Mac "
+        + "(menu Pomme › Réglages Système › Mise à jour de logiciels), puis rouvre Pirouette. Si ça continue, envoie ce "
+        + "message à l'équipe :") + "</p><code></code>";
     box.querySelector("code").textContent = errors.slice(0, 3).join(" · ") + " — " + navigator.userAgent;
     document.body.append(box);
     try { window.pywebview && window.pywebview.api && window.pywebview.api.ready(); } catch (_) { /* fenêtre déjà visible */ }
